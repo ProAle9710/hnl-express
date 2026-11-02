@@ -120,8 +120,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingHorizontal: 24,
+    paddingTop: 18,
     width: "100%",
     maxHeight: 420,
   },
@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: 16,
   },
   title: {
     ...type.title2,
@@ -176,7 +176,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   body: {
-    gap: 4,
-    paddingBottom: 8,
+    paddingTop: 4,
+    paddingBottom: 20,
   },
 });

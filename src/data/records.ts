@@ -7,6 +7,7 @@ export type ClientRecord = {
   note: string;
   tag: string;
   vip: boolean;
+  active: boolean;
   createdAt: string;
 };
 
@@ -40,6 +41,7 @@ export type TxRecord = {
   volumeBand: string;
   tag: string;
   operaciones: Operacion[];
+  shareKey: string;
 };
 
 export type ClientInput = {
@@ -50,7 +52,7 @@ export type ClientInput = {
   vip: boolean;
 };
 
-export type TxInput = Omit<TxRecord, "id" | "createdAt">;
+export type TxInput = Omit<TxRecord, "id" | "createdAt" | "shareKey">;
 
 function text(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
@@ -73,6 +75,7 @@ function asClient(id: string, value: unknown): ClientRecord {
     note: text(row.note),
     tag: text(row.tag),
     vip: row.vip === true,
+    active: row.active !== false,
     createdAt: row.createdAt,
   };
 }
@@ -124,6 +127,7 @@ function asTx(id: string, value: unknown): TxRecord {
           return parsed ? [parsed] : [];
         })
       : [],
+    shareKey: text(row.shareKey),
   };
 }
 
@@ -149,8 +153,13 @@ export async function removeClient(id: string): Promise<void> {
   await api(`/api/clients/${id}`, { method: "DELETE" });
 }
 
-export async function listTransactions(): Promise<TxRecord[]> {
-  const rows = await api<unknown[]>("/api/transactions");
+export async function setClientActive(id: string, active: boolean): Promise<void> {
+  await api(`/api/clients/${id}`, { method: "PATCH", body: JSON.stringify({ active }) });
+}
+
+export async function listTransactions(clientId?: string): Promise<TxRecord[]> {
+  const query = clientId ? `?clientId=${encodeURIComponent(clientId)}` : "";
+  const rows = await api<unknown[]>(`/api/transactions${query}`);
   return rows.map((row) => {
     if (!row || typeof row !== "object" || !("id" in row) || typeof row.id !== "string") {
       throw new Error("Transacción dañada.");
@@ -159,8 +168,12 @@ export async function listTransactions(): Promise<TxRecord[]> {
   });
 }
 
-export async function createTransaction(input: TxInput): Promise<void> {
-  await api("/api/transactions", { method: "POST", body: JSON.stringify(input) });
+export async function createTransaction(input: TxInput): Promise<{ id: string; shareKey: string }> {
+  const row = await api<{ id: string; shareKey?: string }>("/api/transactions", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return { id: row.id, shareKey: row.shareKey ?? "" };
 }
 
 export async function updateTransaction(id: string, input: TxInput): Promise<void> {
@@ -169,4 +182,10 @@ export async function updateTransaction(id: string, input: TxInput): Promise<voi
 
 export async function removeTransaction(id: string): Promise<void> {
   await api(`/api/transactions/${id}`, { method: "DELETE" });
+}
+
+export async function refreshShareKey(id: string): Promise<string> {
+  const row = await api<{ shareKey?: string }>(`/api/transactions/${id}/share`, { method: "POST" });
+  if (!row.shareKey) throw new Error("No se pudo generar el enlace.");
+  return row.shareKey;
 }

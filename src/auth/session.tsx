@@ -1,15 +1,15 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { onAuthStateChanged, type User } from "firebase/auth";
 
+import { FULL_PERMS, parsePerms, type Perms } from "@/auth/perms";
 import { api } from "@/data/api";
 import { auth } from "@/firebase/client";
 
-export type StaffRole = "admin" | "operator";
-
 export type StaffProfile = {
   email: string;
-  role: StaffRole;
+  role: string;
   active: boolean;
+  perms: Perms;
 };
 
 type SessionValue = {
@@ -26,11 +26,8 @@ const SessionContext = createContext<SessionValue | null>(null);
 function isStaff(value: unknown): value is StaffProfile {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
-  return (
-    typeof row.email === "string" &&
-    (row.role === "admin" || row.role === "operator") &&
-    row.active === true
-  );
+  if (typeof row.email !== "string" || typeof row.role !== "string" || row.active !== true) return false;
+  return true;
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -52,7 +49,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setReady(false);
       api<unknown>("/api/me")
         .then((data) => {
-          setStaff(isStaff(data) ? data : null);
+          if (!isStaff(data)) {
+            setStaff(null);
+            return;
+          }
+          setStaff({
+            email: data.email,
+            role: data.role,
+            active: true,
+            perms: data.role === "admin" ? FULL_PERMS : parsePerms("perms" in data ? data.perms : undefined),
+          });
           setError("");
         })
         .catch((cause: unknown) => {

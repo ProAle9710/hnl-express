@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { ClientLine } from "@/components/ClientLine";
 import { BrandSpinner } from "@/components/Loader";
 import { WritingFrame } from "@/components/WritingFrame";
 import { Sheet } from "@/components/Sheet";
 import { listClients, type ClientRecord } from "@/data/records";
 import { keepSearch } from "@/data/validate";
-import { hig, type } from "@/theme";
+import { hig, listRow, type } from "@/theme";
 
 type Props = {
   clientId: string | null;
@@ -48,7 +49,9 @@ export function ClientSelect({ clientId, onChange }: Props) {
               <BrandSpinner size={22} />
             </View>
           ) : (
-            <Text style={styles.value}>{current?.name ?? "Elegir"}</Text>
+            <View style={styles.value}>
+              <ClientLine name={current?.name ?? "Elegir"} vip={current?.vip} />
+            </View>
           )}
         </WritingFrame>
         <Text style={styles.label}>Cliente</Text>
@@ -75,9 +78,14 @@ export function ClientSelect({ clientId, onChange }: Props) {
               setOpen(false);
               setQuery("");
             }}
-            style={styles.option}
+            style={listRow}
           >
-            <Text style={[styles.optionText, client.id === clientId ? styles.selected : null]}>{client.name}</Text>
+            <ClientLine
+              name={client.name}
+              phone={client.phone}
+              vip={client.vip}
+              selected={client.id === clientId}
+            />
           </Pressable>
         ))}
       </Sheet>
@@ -93,9 +101,9 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   value: {
-    ...type.body,
-    color: hig.navy,
-    paddingHorizontal: 14,
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 8,
   },
   spin: { flex: 1, alignItems: "center", justifyContent: "center" },
   label: {
@@ -110,7 +118,4 @@ const styles = StyleSheet.create({
   },
   error: { ...type.footnote, color: hig.red, marginBottom: 8 },
   hint: type.footnote,
-  option: { minHeight: hig.hit, justifyContent: "center" },
-  optionText: type.body,
-  selected: { color: hig.blue, fontWeight: "600" },
 });

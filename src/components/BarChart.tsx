@@ -4,7 +4,7 @@ import { Platform, StyleSheet, Text, View } from "react-native";
 import { formatUsd } from "@/money";
 import { hig, type } from "@/theme";
 
-const PALETTE = [hig.yellow, hig.blue, hig.red, hig.navy, "#FFCE00", "#005BA4"] as const;
+const PALETTE = [hig.yellow, hig.blue, hig.red, hig.navy] as const;
 
 export type BarDatum = { label: string; value: number };
 

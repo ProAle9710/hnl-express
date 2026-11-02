@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Sheet } from "@/components/Sheet";
 import { WritingFrame } from "@/components/WritingFrame";
-import { hig, type } from "@/theme";
+import { hig, listRow, type } from "@/theme";
 
 type Option = { id: string; label: string };
 
@@ -33,7 +33,7 @@ export function Select({ label, value, options, onChange }: Props) {
               onChange(option.id);
               setOpen(false);
             }}
-            style={styles.option}
+            style={listRow}
           >
             <Text style={[styles.optionText, option.id === value ? styles.selected : null]}>{option.label}</Text>
           </Pressable>
@@ -65,7 +65,6 @@ const styles = StyleSheet.create({
     color: hig.navy,
     zIndex: 2,
   },
-  option: { minHeight: hig.hit, justifyContent: "center" },
   optionText: type.body,
   selected: { color: hig.blue, fontWeight: "600" },
 });

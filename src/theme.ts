@@ -1,4 +1,4 @@
-import { Platform, type TextStyle, type ViewStyle } from "react-native";
+import { Platform, StyleSheet, type TextStyle, type ViewStyle } from "react-native";
 
 export const hig = {
   navy: "#1B2744",
@@ -75,4 +75,13 @@ export const group: ViewStyle = {
   backgroundColor: hig.cell,
   borderRadius: hig.radius,
   overflow: "hidden",
+};
+
+export const listRow: ViewStyle = {
+  minHeight: 56,
+  paddingVertical: 14,
+  paddingHorizontal: 8,
+  justifyContent: "center",
+  borderBottomWidth: StyleSheet.hairlineWidth,
+  borderBottomColor: hig.separator,
 };

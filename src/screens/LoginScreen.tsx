@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,7 +75,13 @@ export function LoginScreen() {
         }}
       />
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      <Button label={busy ? "Entrando…" : "Continuar"} disabled={!ready || busy} loading={busy} onPress={() => void submit()} />
+      <Button
+        label={busy ? "Entrando…" : "Continuar"}
+        disabled={!ready || busy}
+        loading={busy}
+        icon={<Ionicons name="log-in-outline" size={20} color={hig.navy} />}
+        onPress={() => void submit()}
+      />
       {wide ? null : (
         <Pressable accessibilityRole="button" onPress={() => setNotes(true)} style={styles.notesMobile}>
           <WaveWord hidden={hideWords} layer="25" text="Notas de versión" style={styles.notesLabel} />

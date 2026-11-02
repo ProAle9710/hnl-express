@@ -34,6 +34,15 @@ export function parseAmount(raw: string): number | null {
   return value;
 }
 
+export function formatMoney(amount: string, currency: string): string {
+  const value = parseAmount(amount);
+  const shown =
+    value == null
+      ? amount
+      : new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  return `${shown} ${currency}`.trim();
+}
+
 export function formatUsd(value: number): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",

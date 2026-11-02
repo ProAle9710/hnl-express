@@ -42,3 +42,4 @@ serviceAccount*.json
 # generated native folders
 /ios
 /android
+assets/image-test/

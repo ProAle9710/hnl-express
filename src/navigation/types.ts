@@ -1,3 +1,5 @@
+import type { NavigatorScreenParams } from "@react-navigation/native";
+
 export type ReceiptStackParamList = {
   Captura: undefined;
   Revision: {
@@ -6,11 +8,25 @@ export type ReceiptStackParamList = {
   };
 };
 
+export type ClientsStackParamList = {
+  Lista: undefined;
+  Detalle: { clientId: string };
+};
+
+export type AdminStackParamList = {
+  Menu: undefined;
+  Usuarios: undefined;
+  Roles: undefined;
+};
+
 export type TabParamList = {
   Panel: undefined;
-  Clientes: undefined;
+  Clientes: NavigatorScreenParams<ClientsStackParamList> | undefined;
   Comprobante: undefined;
+  Admin: NavigatorScreenParams<AdminStackParamList> | undefined;
   Ganancias: {
+    receiptId?: string;
+    clientId?: string;
     charged?: string;
     currency?: string;
     transactionId?: string;

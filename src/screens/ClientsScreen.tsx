@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
 import { useSession } from "@/auth/session";
 import { Button } from "@/components/Button";
+import { ClientLine } from "@/components/ClientLine";
 import { Field } from "@/components/Field";
 import { Loader } from "@/components/Loader";
 import { Screen } from "@/components/Screen";
@@ -14,18 +16,13 @@ import { STATUS_TAGS } from "@/data/catalog";
 import {
   createClient,
   listClients,
-  listTransactions,
   removeClient,
-  removeTransaction,
+  setClientActive,
   updateClient,
-  updateTransaction,
   type ClientRecord,
-  type TxRecord,
 } from "@/data/records";
-import { formatUsd, monthKey, parseAmount, roundMoney } from "@/money";
+import type { ClientsStackParamList } from "@/navigation/types";
 import {
-  amountError,
-  keepMoney,
   keepName,
   keepNote,
   keepPhone,
@@ -34,14 +31,14 @@ import {
   noteError,
   phoneError,
 } from "@/data/validate";
-import { hig, type } from "@/theme";
+import { hig, listRow, type } from "@/theme";
 
 const tagOptions = [{ id: "", label: "Sin etiqueta" }, ...STATUS_TAGS.map((tag) => ({ id: tag, label: tag }))];
 
 export function ClientsScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<ClientsStackParamList>>();
   const { staff, clientId, setClientId } = useSession();
   const [clients, setClients] = useState<ClientRecord[]>([]);
-  const [transactions, setTransactions] = useState<TxRecord[]>([]);
   const [filter, setFilter] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -53,19 +50,12 @@ export function ClientsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
-  const [editTx, setEditTx] = useState<TxRecord | null>(null);
-  const [txTag, setTxTag] = useState("");
-  const [txCharged, setTxCharged] = useState("");
-  const [txCost, setTxCost] = useState("");
-  const [pendingDelete, setPendingDelete] = useState<{ kind: "client" | "tx"; id: string; label: string } | null>(
-    null,
-  );
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; label: string } | null>(null);
 
   const reload = useCallback(() => {
-    return Promise.all([listClients(), listTransactions()])
-      .then(([nextClients, nextTx]) => {
+    return listClients()
+      .then((nextClients) => {
         setClients(nextClients);
-        setTransactions(nextTx);
         setError("");
       })
       .catch((cause: unknown) => {
@@ -80,25 +70,23 @@ export function ClientsScreen() {
     }, [reload]),
   );
 
+  const canManage = staff?.perms.clients === "manage";
+  const canWrite = staff?.perms.clients === "edit" || canManage;
+
   const visible = useMemo(() => {
     const term = filter.trim().toLowerCase();
-    if (!term) return clients;
-    return clients.filter(
-      (client) =>
+    return clients.filter((client) => {
+      if (!canManage && !client.active) return false;
+      if (!term) return true;
+      return (
         client.name.toLowerCase().includes(term) ||
         client.phone.toLowerCase().includes(term) ||
-        client.tag.toLowerCase().includes(term),
-    );
-  }, [clients, filter]);
-
-  const selectedTx = transactions.filter((row) => row.clientId === clientId);
-  const month = monthKey(new Date().toISOString());
-  const monthTx = selectedTx.filter((row) => monthKey(row.createdAt) === month && row.kind === "profit");
-  const monthCount = monthTx.length;
-  const monthSent = roundMoney(monthTx.reduce((sum, row) => sum + (row.charged ?? (Number(row.amount) || 0)), 0));
-  const monthProfit = roundMoney(monthTx.reduce((sum, row) => sum + (row.profitUsd ?? 0), 0));
-  const admin = staff?.role === "admin";
-  const selected = clients.find((client) => client.id === clientId);
+        client.tag.toLowerCase().includes(term)
+      );
+    });
+  }, [clients, filter, canManage]);
+  const live = visible.filter((client) => client.active);
+  const inactive = visible.filter((client) => !client.active);
 
   function beginEdit(client: ClientRecord) {
     setEditing(client.id);
@@ -124,8 +112,6 @@ export function ClientsScreen() {
   const nameIssue = nameError(name);
   const phoneIssue = phoneError(phone);
   const noteIssue = noteError(note);
-  const chargedIssue = amountError(txCharged);
-  const costIssue = amountError(txCost, "Costo inválido.");
   const clientReady = !nameIssue && !phoneIssue && !noteIssue;
 
   async function save() {
@@ -152,131 +138,84 @@ export function ClientsScreen() {
       if (clientId === id) setClientId(null);
       await reload();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo borrar el cliente.");
+      setError(cause instanceof Error ? cause.message : "No se pudo desactivar el cliente.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function destroyTx(id: string) {
+  async function restoreClient(id: string) {
     setBusy(true);
     try {
-      await removeTransaction(id);
+      await setClientActive(id, true);
       await reload();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo borrar la transacción.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveTx() {
-    if (!editTx) return;
-    const charged = parseAmount(txCharged);
-    const cost = parseAmount(txCost);
-    if (charged == null || cost == null || editTx.usdRate == null) return;
-    const profitUsd = Math.round((charged - cost) * editTx.usdRate * 100) / 100;
-    setBusy(true);
-    try {
-      const { id: _id, createdAt: _createdAt, ...rest } = editTx;
-      await updateTransaction(editTx.id, {
-        ...rest,
-        charged,
-        cost,
-        profitUsd,
-        tag: txTag,
-        amount: String(charged),
-      });
-      setEditTx(null);
-      await reload();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo corregir la operación.");
+      setError(cause instanceof Error ? cause.message : "No se pudo activar el cliente.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Screen title="Clientes" subtitle={staff?.role === "admin" ? "Administrador" : "Operador"}>
+    <Screen title="Clientes" subtitle={canManage ? "Gestión" : canWrite ? "Edición" : "Solo lectura"}>
       {loading ? <Loader /> : (
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <Field label="Buscar" value={filter} onChangeText={setFilter} filter={keepSearch} />
-        <Button label="Nuevo cliente" onPress={beginCreate} />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {visible.map((client) => (
-          <Pressable key={client.id} onPress={() => beginEdit(client)} style={styles.row}>
-            <View style={styles.rowText}>
-              <View style={styles.nameRow}>
-                {client.vip ? <Ionicons name="star" size={16} color={hig.yellow} /> : null}
-                <Text style={styles.name}>{client.name}</Text>
-              </View>
-              <Text style={styles.meta}>
-                {client.phone || "Sin teléfono"}
-                {client.tag ? ` · ${client.tag}` : ""}
-              </Text>
-            </View>
-            {admin ? (
-              <Pressable
-                disabled={busy}
-                onPress={() => setPendingDelete({ kind: "client", id: client.id, label: client.name })}
-                style={styles.dangerHit}
-              >
-                <Text style={styles.danger}>Borrar</Text>
-              </Pressable>
-            ) : null}
-          </Pressable>
-        ))}
-        {selected ? (
-          <View style={styles.tiles}>
-            <View style={styles.tile}>
-              <Text style={styles.meta}>Envíos</Text>
-              <Text style={styles.name}>{monthCount}</Text>
-            </View>
-            <View style={styles.tile}>
-              <Text style={styles.meta}>Ganancia</Text>
-              <Text style={styles.name}>{formatUsd(monthProfit)}</Text>
-            </View>
-            <View style={styles.tile}>
-              <Text style={styles.meta}>Enviado</Text>
-              <Text style={styles.name}>{formatUsd(monthSent)}</Text>
-            </View>
-          </View>
+        {canWrite ? (
+          <Button
+            label="Nuevo cliente"
+            icon={<Ionicons name="person-add-outline" size={20} color={hig.navy} />}
+            onPress={beginCreate}
+          />
         ) : null}
-        {selectedTx.length > 0 ? <Text style={styles.section}>Operaciones</Text> : null}
-        {selectedTx.map((row) => (
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {live.map((client) => (
           <Pressable
-            key={row.id}
-            style={styles.row}
-            onPress={() => {
-              setEditTx(row);
-              setTxTag(row.tag);
-              setTxCharged(row.charged == null ? "" : String(row.charged));
-              setTxCost(row.cost == null ? "" : String(row.cost));
-            }}
+            key={client.id}
+            onPress={() => (canWrite ? beginEdit(client) : navigation.navigate("Detalle", { clientId: client.id }))}
+            style={[listRow, styles.row]}
           >
             <View style={styles.rowText}>
-              <Text style={styles.name}>{row.kind === "profit" ? "Ganancia" : "Comprobante"}</Text>
-              <Text style={styles.meta}>
-                {row.transactionId || row.amount} {row.currency} {row.profitUsd == null ? "" : formatUsd(row.profitUsd)}
-                {row.tag ? ` · ${row.tag}` : ""}
-              </Text>
+              <ClientLine name={client.name} phone={client.phone} vip={client.vip} />
+              {client.tag ? <Text style={styles.meta}>{client.tag}</Text> : null}
             </View>
-            {admin ? (
-              <Pressable
-                disabled={busy}
-                onPress={() =>
-                  setPendingDelete({
-                    kind: "tx",
-                    id: row.id,
-                    label: row.transactionId || row.amount,
-                  })
-                }
-                style={styles.dangerHit}
-              >
-                <Text style={styles.danger}>Borrar</Text>
-              </Pressable>
-            ) : null}
+            <View style={styles.actions}>
+              <Button
+                label="Ver"
+                size="compact"
+                tone="plain"
+                icon={<Ionicons name="eye-outline" size={16} color={hig.blue} />}
+                onPress={() => navigation.navigate("Detalle", { clientId: client.id })}
+              />
+              {canManage ? (
+                <Button
+                  label="Desactivar"
+                  size="compact"
+                  tone="danger"
+                  disabled={busy}
+                  icon={<Ionicons name="pause-circle-outline" size={16} color={hig.red} />}
+                  onPress={() => setPendingDelete({ id: client.id, label: client.name })}
+                />
+              ) : null}
+            </View>
           </Pressable>
+        ))}
+        {canManage && inactive.length > 0 ? <Text style={styles.meta}>Inactivos</Text> : null}
+        {inactive.map((client) => (
+          <View key={client.id} style={[listRow, styles.row]}>
+            <View style={styles.rowText}>
+              <ClientLine name={client.name} phone={client.phone} vip={client.vip} />
+              <Text style={styles.meta}>Inactivo</Text>
+            </View>
+            <Button
+              label="Activar"
+              size="compact"
+              tone="plain"
+              disabled={busy}
+              icon={<Ionicons name="play-circle-outline" size={16} color={hig.blue} />}
+              onPress={() => void restoreClient(client.id)}
+            />
+          </View>
         ))}
       </ScrollView>
       )}
@@ -309,46 +248,23 @@ export function ClientsScreen() {
           label={editing ? "Guardar cambios" : "Crear cliente"}
           disabled={!clientReady || busy}
           loading={busy}
+          icon={<Ionicons name="checkmark-circle-outline" size={20} color={hig.navy} />}
           onPress={() => void save()}
         />
       </Sheet>
-      <Sheet visible={editTx != null} onDismiss={() => setEditTx(null)} title="Corregir operación">
-        <Field
-          label="Cobrado"
-          value={txCharged}
-          keyboardType="decimal-pad"
-          onChangeText={setTxCharged}
-          filter={keepMoney}
-          error={txCharged ? chargedIssue : ""}
-        />
-        <Field
-          label="Costo"
-          value={txCost}
-          keyboardType="decimal-pad"
-          onChangeText={setTxCost}
-          filter={keepMoney}
-          error={txCost ? costIssue : ""}
-        />
-        <Select label="Etiqueta" value={txTag} options={tagOptions} onChange={setTxTag} />
-        <Button
-          label="Guardar corrección"
-          disabled={busy || Boolean(chargedIssue || costIssue)}
-          loading={busy}
-          onPress={() => void saveTx()}
-        />
-      </Sheet>
-      <Sheet visible={pendingDelete != null} onDismiss={() => setPendingDelete(null)} title="Confirmar borrado">
+      <Sheet visible={pendingDelete != null} onDismiss={() => setPendingDelete(null)} title="Desactivar cliente">
         <Text style={styles.meta}>{pendingDelete?.label}</Text>
         <Button
-          label="Borrar"
+          label="Desactivar"
+          tone="danger"
           disabled={busy}
           loading={busy}
+          icon={<Ionicons name="pause-circle-outline" size={20} color={hig.red} />}
           onPress={() => {
             if (!pendingDelete) return;
             const target = pendingDelete;
             setPendingDelete(null);
-            if (target.kind === "client") void destroyClient(target.id);
-            else void destroyTx(target.id);
+            void destroyClient(target.id);
           }}
         />
       </Sheet>
@@ -359,29 +275,15 @@ export function ClientsScreen() {
 const styles = StyleSheet.create({
   scroll: { gap: 8, paddingBottom: 32 },
   row: {
-    minHeight: hig.hit,
-    backgroundColor: hig.cell,
-    borderRadius: 14,
-    paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
+    gap: 12,
+    backgroundColor: "transparent",
   },
-  rowText: { flex: 1 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  rowText: { flex: 1, minWidth: 0 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10, flexShrink: 0 },
   name: type.headline,
   meta: type.footnote,
-  section: { ...type.headline, marginTop: 12 },
-  tiles: { flexDirection: "row", gap: 8, marginTop: 8 },
-  tile: {
-    flex: 1,
-    backgroundColor: hig.cell,
-    borderRadius: 14,
-    padding: 10,
-    minHeight: 64,
-    justifyContent: "center",
-  },
-  dangerHit: { minHeight: hig.hit, justifyContent: "center", paddingHorizontal: 8 },
-  danger: { ...type.footnote, color: hig.red, fontWeight: "600" },
   error: { ...type.footnote, color: hig.red },
   vipToggle: {
     paddingHorizontal: 16,

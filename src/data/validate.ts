@@ -40,6 +40,10 @@ export function keepSearch(raw: string): string {
   return raw.slice(0, 80);
 }
 
+export function keepDate(raw: string): string {
+  return raw.replace(/[^0-9\-]/g, "").slice(0, 10);
+}
+
 export function emailError(raw: string): string {
   if (!raw.trim()) return "Indica el correo.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim())) return "Correo inválido.";

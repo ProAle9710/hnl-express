@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -6,15 +7,17 @@ import { fileURLToPath } from "node:url";
 import { getAuth, getFirestore, initAdmin } from "./admin.mjs";
 import { publishIndexes, publishRules } from "./bootstrap.mjs";
 import { loadEnv } from "./env.mjs";
+import { extractReceiptImage } from "./receiptExtract.mjs";
+import { permsForRole, parsePerms, seedRoles } from "./perms.mjs";
 import { seedInitialAdmin } from "./seed.mjs";
 
 loadEnv();
 initAdmin();
 await publishRules();
 await publishIndexes();
-await seedInitialAdmin();
-
 const db = getFirestore();
+await seedRoles(db);
+await seedInitialAdmin();
 const webRoot = resolve(process.env.WEB_ROOT ?? fileURLToPath(new URL("../dist", import.meta.url)));
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -59,16 +62,23 @@ function serveWeb(request, response, pathname) {
   createReadStream(file).pipe(response);
   return true;
 }
-const allowedOrigins = new Set([
-  "https://asdf-883-qwez.duckdns.org",
-  "http://localhost:8081",
-  "http://127.0.0.1:8081",
-  "http://localhost:19006",
-]);
+function allowOrigin(origin) {
+  if (!origin || typeof origin !== "string") return false;
+  try {
+    const { hostname, protocol } = new URL(origin);
+    if (protocol !== "http:" && protocol !== "https:") return false;
+    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return true;
+    if (hostname.endsWith(".duckdns.org")) return true;
+    if (/^(10|192\.168|172\.(1[6-9]|2\d|3[0-1]))\./.test(hostname)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 function send(response, status, body, origin) {
   const headers = { "Content-Type": "application/json" };
-  if (origin && allowedOrigins.has(origin)) {
+  if (origin && allowOrigin(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
     headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
@@ -136,7 +146,26 @@ function operacionesField(value) {
     costoReal: numberField(row?.costoReal),
     payMethod: textField(row?.payMethod, 40),
     tasa: textField(row?.tasa, 16),
+    monedaMontoCliente: textField(row?.monedaMontoCliente, 8).toUpperCase(),
+    monedaValorCop: textField(row?.monedaValorCop, 8).toUpperCase(),
+    monedaPagoCliente: textField(row?.monedaPagoCliente, 8).toUpperCase(),
+    monedaCostoReal: textField(row?.monedaCostoReal, 8).toUpperCase(),
   }));
+}
+
+const DEFAULT_CURRENCIES = [
+  { code: "USD", name: "Dólar" },
+  { code: "COP", name: "Peso colombiano" },
+];
+
+async function ensureCurrencies() {
+  const snap = await db.collection("currencies").limit(1).get();
+  if (!snap.empty) return;
+  const batch = db.batch();
+  for (const item of DEFAULT_CURRENCIES) {
+    batch.set(db.doc(`currencies/${item.code}`), { code: item.code, name: item.name, active: true });
+  }
+  await batch.commit();
 }
 
 async function staffOf(request) {
@@ -147,8 +176,11 @@ async function staffOf(request) {
   const snap = await db.doc(`staff/${decoded.uid}`).get();
   if (!snap.exists) return null;
   const data = snap.data();
-  if (!data || data.active !== true || (data.role !== "admin" && data.role !== "operator")) return null;
-  return { uid: decoded.uid, email: String(data.email ?? decoded.email ?? ""), role: data.role };
+  if (!data || data.active !== true) return null;
+  const role = String(data.role ?? "");
+  const perms = await permsForRole(db, role);
+  if (!perms) return null;
+  return { uid: decoded.uid, email: String(data.email ?? decoded.email ?? ""), role, perms };
 }
 
 const server = createServer(async (request, response) => {
@@ -164,6 +196,34 @@ const server = createServer(async (request, response) => {
       send(response, 200, { ok: true }, cors);
       return;
     }
+    const shareMatch = url.pathname.match(/^\/api\/share\/([a-f0-9]{32})$/i);
+    if (request.method === "GET" && shareMatch) {
+      const key = shareMatch[1].toLowerCase();
+      const snap = await db.collection("transactions").where("shareKey", "==", key).limit(1).get();
+      if (snap.empty) {
+        send(response, 404, { error: "Comprobante no encontrado." }, cors);
+        return;
+      }
+      const data = snap.docs[0]?.data() ?? {};
+      if (data.kind !== "receipt" || data.active === false) {
+        send(response, 404, { error: "Comprobante no encontrado." }, cors);
+        return;
+      }
+      send(
+        response,
+        200,
+        {
+          destinationAccount: String(data.destinationAccount ?? ""),
+          amount: String(data.amount ?? ""),
+          currency: String(data.currency ?? ""),
+          transactionId: String(data.transactionId ?? ""),
+          createdAt: String(data.createdAt ?? ""),
+          shareKey: key,
+        },
+        cors,
+      );
+      return;
+    }
     if (!url.pathname.startsWith("/api") && (request.method === "GET" || request.method === "HEAD") && serveWeb(request, response, url.pathname)) {
       return;
     }
@@ -173,23 +233,237 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/me") {
-      send(response, 200, { email: staff.email, role: staff.role, active: true }, cors);
+      send(response, 200, { email: staff.email, role: staff.role, active: true, perms: staff.perms }, cors);
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/roles") {
+      if (staff.perms.roles === "off") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const snap = await db.collection("roles").get();
+      send(
+        response,
+        200,
+        snap.docs
+          .filter((item) => item.data()?.active !== false)
+          .map((item) => {
+            const data = item.data() ?? {};
+            return {
+              id: item.id,
+              name: String(data.name ?? item.id),
+              locked: data.locked === true,
+              perms: parsePerms(data.perms),
+            };
+          }),
+        cors,
+      );
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/roles") {
+      if (staff.perms.roles !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const body = await readJson(request);
+      const name = textField(body.name, 80);
+      if (name.length < 2) {
+        send(response, 400, { error: "Nombre del rol requerido." }, cors);
+        return;
+      }
+      const id = `r${randomBytes(4).toString("hex")}`;
+      await db.doc(`roles/${id}`).set({
+        name,
+        locked: false,
+        active: true,
+        perms: parsePerms(body.perms),
+        createdAt: new Date().toISOString(),
+        createdBy: staff.uid,
+      });
+      send(response, 201, { id }, cors);
+      return;
+    }
+    const roleMatch = url.pathname.match(/^\/api\/roles\/([^/]+)$/);
+    if (roleMatch && request.method === "PATCH") {
+      if (staff.perms.roles !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const body = await readJson(request);
+      const ref = db.doc(`roles/${roleMatch[1]}`);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        send(response, 404, { error: "Rol no encontrado." }, cors);
+        return;
+      }
+      const current = snap.data() ?? {};
+      const name = textField(body.name, 80) || String(current.name ?? "");
+      const perms = parsePerms(body.perms ?? current.perms);
+      if (roleMatch[1] === "admin") {
+        send(response, 400, { error: "El rol administrador no se edita." }, cors);
+        return;
+      }
+      await ref.update({
+        name,
+        perms,
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      });
+      send(response, 204, null, cors);
+      return;
+    }
+    if (roleMatch && request.method === "DELETE") {
+      if (staff.perms.roles !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      if (roleMatch[1] === "admin" || roleMatch[1] === "operator") {
+        send(response, 400, { error: "Ese rol no se desactiva." }, cors);
+        return;
+      }
+      const used = await db.collection("staff").where("role", "==", roleMatch[1]).limit(1).get();
+      if (!used.empty) {
+        send(response, 400, { error: "Hay usuarios con este rol." }, cors);
+        return;
+      }
+      await db.doc(`roles/${roleMatch[1]}`).update({
+        active: false,
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      });
+      send(response, 204, null, cors);
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/staff") {
+      if (staff.perms.staff === "off") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const snap = await db.collection("staff").get();
+      send(
+        response,
+        200,
+        snap.docs.map((item) => {
+          const data = item.data() ?? {};
+          return {
+            uid: item.id,
+            email: String(data.email ?? ""),
+            role: String(data.role ?? "operator"),
+            active: data.active === true,
+          };
+        }),
+        cors,
+      );
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/staff") {
+      if (staff.perms.staff !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const body = await readJson(request);
+      const email = textField(body.email, 120).toLowerCase();
+      const password = typeof body.password === "string" ? body.password : "";
+      const role = textField(body.role, 40);
+      if (!(await permsForRole(db, role))) {
+        send(response, 400, { error: "Rol inválido." }, cors);
+        return;
+      }
+      if (!email || password.length < 6 || !role) {
+        send(response, 400, { error: "Correo, contraseña (mínimo 6) y rol." }, cors);
+        return;
+      }
+      try {
+        const user = await getAuth().createUser({ email, password });
+        await db.doc(`staff/${user.uid}`).set({
+          email,
+          role,
+          active: true,
+          createdAt: new Date().toISOString(),
+          createdBy: staff.uid,
+        });
+        send(response, 201, { uid: user.uid }, cors);
+      } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+        send(response, code === "auth/email-already-exists" ? 409 : 400, { error: "No se pudo crear el usuario." }, cors);
+      }
+      return;
+    }
+    const staffMatch = url.pathname.match(/^\/api\/staff\/([^/]+)$/);
+    if (staffMatch && request.method === "PATCH") {
+      if (staff.perms.staff !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const body = await readJson(request);
+      const target = staffMatch[1];
+      const nextRole = typeof body.role === "string" ? textField(body.role, 40) : undefined;
+      if (nextRole && !(await permsForRole(db, nextRole))) {
+        send(response, 400, { error: "Rol inválido." }, cors);
+        return;
+      }
+      const nextActive = typeof body.active === "boolean" ? body.active : undefined;
+      if (nextRole == null && nextActive == null) {
+        send(response, 400, { error: "Nada que actualizar." }, cors);
+        return;
+      }
+      const all = await db.collection("staff").get();
+      const liveAdmins = all.docs.filter((item) => {
+        const data = item.data() ?? {};
+        return data.role === "admin" && data.active === true;
+      });
+      const current = all.docs.find((item) => item.id === target);
+      if (!current) {
+        send(response, 404, { error: "Usuario no encontrado." }, cors);
+        return;
+      }
+      const data = current.data() ?? {};
+      const willBeAdmin = (nextRole ?? data.role) === "admin" && (nextActive ?? data.active === true) === true;
+      if (liveAdmins.length <= 1 && current.id === liveAdmins[0]?.id && !willBeAdmin) {
+        send(response, 400, { error: "Debe quedar un administrador activo." }, cors);
+        return;
+      }
+      if (target === staff.uid && nextActive === false) {
+        send(response, 400, { error: "No puedes desactivarte." }, cors);
+        return;
+      }
+      const patch = {
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      };
+      if (nextRole) patch.role = nextRole;
+      if (nextActive != null) patch.active = nextActive;
+      await db.doc(`staff/${target}`).update(patch);
+      send(response, 204, null, cors);
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/clients") {
+      if (staff.perms.clients === "off") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
       const snap = await db.collection("clients").orderBy("name").get();
-      send(response, 200, snap.docs.map((item) => ({ id: item.id, ...item.data() })), cors);
+      let rows = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+      if (staff.perms.clients !== "manage") {
+        rows = rows.filter((item) => item.active !== false);
+      }
+      send(response, 200, rows, cors);
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/clients") {
+      if (staff.perms.clients !== "edit" && staff.perms.clients !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
       const body = await readJson(request);
       const fields = clientFields(body);
-      if (!fields.name) {
-        send(response, 400, { error: "Nombre requerido." }, cors);
+      if (!fields.phone) {
+        send(response, 400, { error: "Celular requerido." }, cors);
         return;
       }
       const ref = await db.collection("clients").add({
         ...fields,
+        active: true,
         createdAt: new Date().toISOString(),
       });
       send(response, 201, { id: ref.id }, cors);
@@ -198,9 +472,26 @@ const server = createServer(async (request, response) => {
     const clientMatch = url.pathname.match(/^\/api\/clients\/([^/]+)$/);
     if (clientMatch && request.method === "PATCH") {
       const body = await readJson(request);
+      if (typeof body.active === "boolean" && !textField(body.name, 120)) {
+        if (staff.perms.clients !== "manage") {
+          send(response, 403, { error: "Sin permiso." }, cors);
+          return;
+        }
+        await db.doc(`clients/${clientMatch[1]}`).update({
+          active: body.active,
+          updatedAt: new Date().toISOString(),
+          updatedBy: staff.uid,
+        });
+        send(response, 204, null, cors);
+        return;
+      }
+      if (staff.perms.clients !== "edit" && staff.perms.clients !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
       const fields = clientFields(body);
-      if (!fields.name) {
-        send(response, 400, { error: "Nombre requerido." }, cors);
+      if (!fields.phone) {
+        send(response, 400, { error: "Celular requerido." }, cors);
         return;
       }
       await db.doc(`clients/${clientMatch[1]}`).update(fields);
@@ -208,21 +499,49 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (clientMatch && request.method === "DELETE") {
-      if (staff.role !== "admin") {
-        send(response, 403, { error: "Solo un administrador puede borrar." }, cors);
+      if (staff.perms.clients !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      await db.doc(`clients/${clientMatch[1]}`).delete();
+      await db.doc(`clients/${clientMatch[1]}`).update({
+        active: false,
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      });
       send(response, 204, null, cors);
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/receipts/extract") {
+      const body = await readJson(request);
+      const draft = await extractReceiptImage(body.imageBase64, body.mimeType);
+      send(response, 200, draft, cors);
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/transactions") {
       const clientId = url.searchParams.get("clientId");
+      if (staff.perms.panel === "off" && (!clientId || staff.perms.clients === "off")) {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
       const query = clientId
         ? db.collection("transactions").where("clientId", "==", clientId).orderBy("createdAt", "desc")
         : db.collection("transactions").orderBy("createdAt", "desc");
-      const snap = await query.limit(300).get();
-      send(response, 200, snap.docs.map((item) => ({ id: item.id, ...item.data() })), cors);
+      const snap = await query.limit(clientId ? 1000 : 300).get();
+      const clientsSnap = await db.collection("clients").get();
+      const alive = new Set(
+        clientsSnap.docs.filter((item) => item.data()?.active !== false).map((item) => item.id),
+      );
+      send(
+        response,
+        200,
+        snap.docs
+          .filter((item) => {
+            const data = item.data() ?? {};
+            return data.active !== false && alive.has(String(data.clientId ?? ""));
+          })
+          .map((item) => ({ id: item.id, ...item.data() })),
+        cors,
+      );
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/transactions") {
@@ -232,14 +551,47 @@ const server = createServer(async (request, response) => {
         send(response, 400, { error: "Transacción inválida." }, cors);
         return;
       }
+      if (body.kind === "receipt" && staff.perms.receipts !== "create") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      if (body.kind === "profit" && staff.perms.profit !== "edit") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const shareKey = randomBytes(16).toString("hex");
       const ref = await db.collection("transactions").add({
         clientId,
         kind: body.kind,
         createdAt: new Date().toISOString(),
         ...txFields(body),
+        shareKey,
+        active: true,
         createdBy: staff.uid,
       });
-      send(response, 201, { id: ref.id }, cors);
+      send(response, 201, { id: ref.id, shareKey }, cors);
+      return;
+    }
+    const shareRefresh = url.pathname.match(/^\/api\/transactions\/([^/]+)\/share$/);
+    if (shareRefresh && request.method === "POST") {
+      const ref = db.doc(`transactions/${shareRefresh[1]}`);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        send(response, 404, { error: "Comprobante no encontrado." }, cors);
+        return;
+      }
+      const data = snap.data() ?? {};
+      if (data.kind !== "receipt" || data.active === false) {
+        send(response, 400, { error: "Solo se comparte un comprobante." }, cors);
+        return;
+      }
+      const shareKey = randomBytes(16).toString("hex");
+      await ref.update({
+        shareKey,
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      });
+      send(response, 200, { shareKey }, cors);
       return;
     }
     const txMatch = url.pathname.match(/^\/api\/transactions\/([^/]+)$/);
@@ -248,6 +600,10 @@ const server = createServer(async (request, response) => {
       const clientId = textField(body.clientId, 128);
       if (!clientId || (body.kind !== "receipt" && body.kind !== "profit")) {
         send(response, 400, { error: "Transacción inválida." }, cors);
+        return;
+      }
+      if (staff.perms.profit !== "edit" && staff.perms.receipts !== "create") {
+        send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
       await db.doc(`transactions/${txMatch[1]}`).update({
@@ -261,11 +617,15 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (txMatch && request.method === "DELETE") {
-      if (staff.role !== "admin") {
-        send(response, 403, { error: "Solo un administrador puede borrar." }, cors);
+      if (staff.perms.clients !== "manage") {
+        send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      await db.doc(`transactions/${txMatch[1]}`).delete();
+      await db.doc(`transactions/${txMatch[1]}`).update({
+        active: false,
+        updatedAt: new Date().toISOString(),
+        updatedBy: staff.uid,
+      });
       send(response, 204, null, cors);
       return;
     }

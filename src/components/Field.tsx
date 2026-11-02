@@ -1,4 +1,4 @@
-import { useState, type Ref } from "react";
+import { useRef, useState, type Ref } from "react";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { GlyphStrip } from "@/components/GlyphStrip";
@@ -37,12 +37,14 @@ export function Field({
   filter,
 }: Props) {
   const [writing, setWriting] = useState(false);
+  const host = useRef<unknown>(null);
   return (
     <View style={styles.wrap}>
       <WritingFrame active={writing} error={Boolean(error)}>
         <GlyphStrip value={secureTextEntry ? "•".repeat(value.length) : value} />
         <TextInput
           ref={(node) => {
+            host.current = node;
             if (typeof inputRef === "function") inputRef(node);
             else if (inputRef) inputRef.current = node;
           }}
@@ -52,6 +54,10 @@ export function Field({
           onSubmitEditing={onSubmitEditing}
           enterKeyHint={returnKeyType === "next" ? "next" : returnKeyType === "go" ? "go" : undefined}
           onChangeText={(next) => {
+            if (Platform.OS === "web" && typeof document !== "undefined") {
+              const node = host.current;
+              if (node instanceof HTMLElement && document.activeElement !== node) return;
+            }
             setWriting(true);
             onChangeText(filter ? filter(next) : next);
           }}
