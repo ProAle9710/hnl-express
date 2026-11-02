@@ -232,6 +232,64 @@ const server = createServer(async (request, response) => {
       send(response, 401, { error: "No autorizado." }, cors);
       return;
     }
+    if (url.pathname === "/api/currencies" || url.pathname.startsWith("/api/currencies/")) {
+      const canWrite = staff.perms.roles === "manage" || staff.perms.staff === "manage";
+      if (request.method === "GET" && url.pathname === "/api/currencies") {
+        await ensureCurrencies();
+        const snap = await db.collection("currencies").get();
+        send(
+          response,
+          200,
+          snap.docs
+            .map((item) => {
+              const data = item.data() ?? {};
+              return {
+                id: item.id,
+                code: String(data.code ?? item.id).toUpperCase(),
+                name: String(data.name ?? ""),
+                active: data.active !== false,
+              };
+            })
+            .filter((item) => item.active)
+            .sort((a, b) => a.code.localeCompare(b.code)),
+          cors,
+        );
+        return;
+      }
+      const currencyMatch = url.pathname.match(/^\/api\/currencies\/([^/]+)$/);
+      if (!canWrite) {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/currencies") {
+        const body = await readJson(request);
+        const code = textField(body.code, 8).toUpperCase();
+        const name = textField(body.name, 40);
+        if (!/^[A-Z]{3,8}$/.test(code) || name.length < 2) {
+          send(response, 400, { error: "Código y nombre requeridos." }, cors);
+          return;
+        }
+        await db.doc(`currencies/${code}`).set({ code, name, active: true });
+        send(response, 201, { id: code }, cors);
+        return;
+      }
+      if (currencyMatch && request.method === "PATCH") {
+        const body = await readJson(request);
+        const name = textField(body.name, 40);
+        if (name.length < 2) {
+          send(response, 400, { error: "Nombre requerido." }, cors);
+          return;
+        }
+        await db.doc(`currencies/${currencyMatch[1]}`).update({ name });
+        send(response, 204, null, cors);
+        return;
+      }
+      if (currencyMatch && request.method === "DELETE") {
+        await db.doc(`currencies/${currencyMatch[1]}`).delete();
+        send(response, 204, null, cors);
+        return;
+      }
+    }
     if (request.method === "GET" && url.pathname === "/api/me") {
       send(response, 200, { email: staff.email, role: staff.role, active: true, perms: staff.perms }, cors);
       return;

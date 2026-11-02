@@ -18,6 +18,10 @@ export type Operacion = {
   costoReal: number | null;
   payMethod: string;
   tasa: string;
+  monedaMontoCliente: string;
+  monedaValorCop: string;
+  monedaPagoCliente: string;
+  monedaCostoReal: string;
 };
 
 export type TxKind = "receipt" | "profit";
@@ -65,12 +69,12 @@ function money(value: unknown): number | null {
 function asClient(id: string, value: unknown): ClientRecord {
   if (!value || typeof value !== "object") throw new Error(`Cliente dañado: ${id}`);
   const row = value as Record<string, unknown>;
-  if (typeof row.name !== "string" || typeof row.createdAt !== "string") {
+  if (typeof row.createdAt !== "string" || typeof row.phone !== "string") {
     throw new Error(`Cliente dañado: ${id}`);
   }
   return {
     id,
-    name: row.name,
+    name: text(row.name),
     phone: text(row.phone),
     note: text(row.note),
     tag: text(row.tag),
@@ -90,6 +94,10 @@ function asOperacion(value: unknown): Operacion | null {
     costoReal: money(row.costoReal),
     payMethod: text(row.payMethod),
     tasa: text(row.tasa),
+    monedaMontoCliente: text(row.monedaMontoCliente),
+    monedaValorCop: text(row.monedaValorCop),
+    monedaPagoCliente: text(row.monedaPagoCliente),
+    monedaCostoReal: text(row.monedaCostoReal),
   };
 }
 
