@@ -81,7 +81,9 @@ export function configureIosWebDocument(): void {
   if (meta) {
     meta.setAttribute(
       "content",
-      "width=device-width, initial-scale=1, viewport-fit=cover",
+      // resizes-content: Chrome Android achica la página encima del teclado.
+      // Safari iOS lo ignora; ahí lo resuelve useWebKeyboard.
+      "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
     );
   }
   const style = document.createElement("style");
@@ -107,11 +109,19 @@ export function configureIosWebDocument(): void {
       transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
       will-change: transform;
     }
+    @keyframes hnl-fade-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: none; }
+    }
+    #hnl-sheet-brand {
+      animation: hnl-fade-in 220ms ease both;
+    }
     #hnl-brand-row {
       transition: opacity 220ms ease 80ms, transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
     }
     @media (prefers-reduced-motion: reduce) {
-      #hnl-brand-copy, #hnl-brand-logo, #hnl-brand-row {
+      #hnl-brand-copy, #hnl-brand-logo, #hnl-brand-row, #hnl-sheet-brand {
+        animation: none;
         transition: none;
       }
     }

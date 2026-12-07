@@ -8,9 +8,14 @@ import { Platform } from "react-native";
 // para mostrar el campo. Antes la app medía eso a medias y el formulario
 // quedaba debajo del teclado, la cabecera se encogía y no volvía a su tamaño.
 //
-// Ahora el <body> (fijo) se pega siempre al área visible: misma altura y
-// posición que el visual viewport. Todo lo que hay dentro, incluidos los
-// sheets, queda encima del teclado sin cálculos extra en cada pantalla.
+// Android (Chrome): el viewport usa `interactive-widget=resizes-content`, así
+// que el propio navegador achica la página encima del teclado. No se toca el
+// <body>.
+//
+// iOS (Safari): no soporta eso, así que SOLO mientras el teclado está abierto
+// el <body> (fijo) se pega al área visible (alto y desplazamiento del visual
+// viewport). Al cerrarse se limpian los estilos y se vuelve arriba, para que
+// la página nunca quede corrida si el navegador no avisa algún cambio.
 
 type Snapshot = {
   /** Alto que tapa el teclado (0 si está cerrado). */
@@ -58,6 +63,11 @@ function typing(): boolean {
 function mobile(): boolean {
   return window.innerWidth <= MOBILE_MAX;
 }
+
+const IOS =
+  typeof navigator !== "undefined" &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
 function pinBody(top: number, height: number | null) {
   const body = document.body.style;
@@ -108,11 +118,11 @@ function update() {
     sessionMax = 0;
   }
 
-  if (mobile()) {
+  if (IOS && mobile() && open) {
     pinBody(offset, visible);
-    if (!open && offset !== 0) window.scrollTo(0, 0);
   } else {
     pinBody(0, null);
+    if (offset !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
   }
 
   if (

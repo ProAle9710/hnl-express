@@ -27,9 +27,12 @@ export function LoginScreen() {
   const [logoBox, setLogoBox] = useState<{ x: number; y: number } | null>(null);
   const [slotBox, setSlotBox] = useState<{ x: number; y: number } | null>(null);
   const [formHeight, setFormHeight] = useState(0);
+  const latch = useRef<{ size: number; real: boolean } | null>(null);
   const wide = width >= 720;
   const web = useWebViewport();
   const keyboardOpen = !wide && web.keyboard > 0;
+  // Modo compacto: campo enfocado y teclado sin cerrar (ver useWebKeyboard).
+  const compact = !wide && web.compact;
   const hideWords = keyboardOpen || notes;
   // Alto estable (sin teclado): evita que la cabecera se encoja y no vuelva.
   const layoutHeight = web.rest > 0 ? web.rest : height;
@@ -85,8 +88,16 @@ export function LoginScreen() {
         onPress={() => void submit()}
       />
       {wide ? null : (
-        <Pressable accessibilityRole="button" onPress={() => setNotes(true)} style={styles.notesMobile}>
-          <WaveWord hidden={hideWords} layer="25" text="Notas de versión" style={styles.notesLabel} />
+        // Se oculta con opacidad, no se quita: quitarlo movía el formulario
+        // justo mientras se tocaba el campo y el toque caía en otro lugar.
+        <Pressable
+          accessibilityRole="button"
+          accessibilityElementsHidden={compact}
+          disabled={compact}
+          onPress={() => setNotes(true)}
+          style={[styles.notesMobile, { opacity: compact ? 0 : 1 }]}
+        >
+          <WaveWord hidden={hideWords || compact} layer="25" text="Notas de versión" style={styles.notesLabel} />
         </Pressable>
       )}
     </>
@@ -102,7 +113,25 @@ export function LoginScreen() {
   // Con teclado: fila compacta arriba con el ícono y el nombre a su derecha.
   // La fila ocupa todo el ancho, así que las x medidas en ella son de la cabecera.
   // El logo grande viaja (transform) hasta el hueco de la fila.
-  const compactSize = layoutHeight < 700 ? 48 : Math.min(logoSize, Math.max(60, layoutHeight * 0.09));
+  const compactMax = Math.min(logoSize, Math.max(60, layoutHeight * 0.09));
+  // Tamaño de la fila: lo que quepa entre el borde superior y el formulario.
+  // Antes de que el teclado termine de abrir se estima con el último teclado
+  // visto (o 45 % del alto); cuando abre de verdad se corrige UNA vez con la
+  // medida real y después solo puede achicarse hasta que termina de escribir.
+  const sheetHeight = formHeight + SHEET_CHROME + Math.max(insets.bottom, 20);
+  const room =
+    (web.keyboard > 0 ? web.visible : layoutHeight - (web.lastKeyboard || layoutHeight * 0.45)) -
+    sheetHeight -
+    COMPACT_TOP * 2;
+  const candidate = Math.max(0, Math.min(compactMax, Math.floor(room)));
+  if (!compact) latch.current = null;
+  else if (!latch.current) latch.current = { size: candidate, real: web.keyboard > 0 };
+  else if (!latch.current.real && web.keyboard > 0) latch.current = { size: candidate, real: true };
+  // Si el teclado crece después (barra de contraseñas), solo se achica: nunca
+  // queda encima del formulario y no vuelve a crecer mientras se escribe.
+  else if (web.keyboard > 0 && candidate < latch.current.size) latch.current = { size: candidate, real: true };
+  const compactSize = latch.current?.size ?? compactMax;
+  const showRow = compact && compactSize >= COMPACT_MIN;
   const compactScale = compactSize / logoSize;
   const shift =
     logoBox && slotBox
@@ -113,15 +142,7 @@ export function LoginScreen() {
       : { x: 0, y: 0 };
   // El logo sigue al foco (empieza junto con el teclado al subir y al bajar);
   // Safari avisa del área visible recién cuando el teclado terminó.
-  const compact = !wide && web.compact;
   const hideBigWords = hideWords || compact;
-  // ¿Cabe la fila encima del formulario con el teclado abierto? Se estima con
-  // el último teclado visto (o un 45 % del alto) y el alto medido del
-  // formulario; no depende de cada evento, así no cambia al pasar de campo.
-  const keyboardGuess = web.lastKeyboard || layoutHeight * 0.45;
-  const sheetGuess = formHeight + 112 + Math.max(insets.bottom, 20);
-  const rowFits = layoutHeight - keyboardGuess - sheetGuess >= compactSize + COMPACT_TOP * 2;
-  const showRow = compact && rowFits;
   const brand = wide ? (
     <View style={styles.brand}>
       <Image source={require("../../assets/logo-primary.png")} style={styles.logo} accessibilityLabel="HNL Xpress" />
@@ -139,7 +160,7 @@ export function LoginScreen() {
           width: logoSize,
           height: logoSize,
           borderRadius: logoSize / 2,
-          opacity: compact && !rowFits ? 0 : 1,
+          opacity: compact && !showRow ? 0 : 1,
           transform: [
             { translateX: showRow ? shift.x : 0 },
             { translateY: showRow ? shift.y : 0 },
@@ -218,8 +239,34 @@ export function LoginScreen() {
       ) : (
         <View style={[styles.mobile, { paddingTop: insets.top }]}>
           {brand}
-          <Sheet visible scrim={false} title="Entrar" maxHeight="48%">
-            <View onLayout={(event) => setFormHeight(event.nativeEvent.layout.height)}>{form}</View>
+          <Sheet
+            visible
+            scrim={false}
+            title="Entrar"
+            maxHeight="48%"
+            header={
+              compact && !showRow ? (
+                // Sin espacio encima del formulario (p. ej. iPhone): la marca
+                // va en el encabezado, con la misma altura que "Entrar".
+                <View nativeID="hnl-sheet-brand" style={styles.inlineBrand}>
+                  <Image
+                    source={require("../../assets/logo-primary.png")}
+                    style={styles.inlineLogo}
+                    accessibilityLabel="HNL Xpress"
+                  />
+                  <Text style={styles.inlineMark}>HNL</Text>
+                  <Text style={styles.inlineWord}>XPRESS</Text>
+                </View>
+              ) : undefined
+            }
+          >
+            <View
+              onLayout={(event) => {
+                setFormHeight(event.nativeEvent.layout.height);
+              }}
+            >
+              {form}
+            </View>
           </Sheet>
         </View>
       )}
@@ -239,6 +286,10 @@ export function LoginScreen() {
 
 // Distancia de la fila compacta al borde superior de la cabecera.
 const COMPACT_TOP = 12;
+// Ícono mínimo para mostrar la fila; más chico no se lee y se desvanece.
+const COMPACT_MIN = 36;
+// Alto del sheet sin contenido: padding superior, título y padding del cuerpo.
+const SHEET_CHROME = 86;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#FFE566" },
@@ -273,6 +324,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   compactCopy: { alignItems: "flex-start" },
+  inlineBrand: { flexDirection: "row", alignItems: "center", gap: 8 },
+  inlineLogo: { width: 28, height: 28, borderRadius: 14 },
+  inlineMark: { ...type.title2, color: hig.navy, letterSpacing: 0.5 },
+  inlineWord: { ...type.footnote, color: hig.blue, fontWeight: "700", letterSpacing: 3, marginTop: 3 },
   logo: {
     width: 132,
     height: 132,

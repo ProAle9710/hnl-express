@@ -14,6 +14,8 @@ type Props = {
   visible: boolean;
   onDismiss?: () => void;
   title: string;
+  /** Reemplaza el texto del título (misma altura, para no mover el contenido). */
+  header?: ReactNode;
   children: ReactNode;
   scrim?: boolean;
   maxHeight?: `${number}%`;
@@ -27,6 +29,7 @@ export function Sheet({
   visible,
   onDismiss,
   title,
+  header,
   children,
   scrim = true,
   maxHeight = "62%",
@@ -69,7 +72,11 @@ export function Sheet({
         ]}
       >
         <View style={styles.bar}>
-          <Text style={[styles.title, onQueryChange ? null : styles.titleFill]}>{title}</Text>
+          {header ? (
+            <View style={[styles.headerSlot, onQueryChange ? null : styles.titleFill]}>{header}</View>
+          ) : (
+            <Text style={[styles.title, onQueryChange ? null : styles.titleFill]}>{title}</Text>
+          )}
           {onQueryChange ? (
             <View style={styles.searchWrap}>
               <WritingFrame active={searching} height={36}>
@@ -149,6 +156,11 @@ const styles = StyleSheet.create({
     ...type.title2,
     color: hig.label,
     flexShrink: 0,
+    marginRight: 8,
+  },
+  headerSlot: {
+    height: type.title2.lineHeight,
+    justifyContent: "center",
     marginRight: 8,
   },
   titleFill: {
