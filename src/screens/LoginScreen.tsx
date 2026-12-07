@@ -24,7 +24,9 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
   const passwordRef = useRef<TextInput>(null);
-  const [logoTop, setLogoTop] = useState<number | null>(null);
+  const [logoBox, setLogoBox] = useState<{ x: number; y: number } | null>(null);
+  const [slotBox, setSlotBox] = useState<{ x: number; y: number } | null>(null);
+  const [formHeight, setFormHeight] = useState(0);
   const wide = width >= 720;
   const web = useWebViewport();
   const keyboardOpen = !wide && web.keyboard > 0;
@@ -97,14 +99,29 @@ export function LoginScreen() {
   // barra sobre el teclado) el logo no se vuelve a animar.
   const band = layoutHeight * 0.52 - insets.top;
   const logoSize = Math.min(band * 0.46, width * 0.42);
-  const compactSize = Math.min(logoSize, Math.max(64, layoutHeight * 0.1));
+  // Con teclado: fila compacta arriba con el ícono y el nombre a su derecha.
+  // La fila ocupa todo el ancho, así que las x medidas en ella son de la cabecera.
+  // El logo grande viaja (transform) hasta el hueco de la fila.
+  const compactSize = layoutHeight < 700 ? 48 : Math.min(logoSize, Math.max(60, layoutHeight * 0.09));
   const compactScale = compactSize / logoSize;
-  const compactShift = logoTop == null ? 0 : 12 + compactSize / 2 - (logoTop + logoSize / 2);
+  const shift =
+    logoBox && slotBox
+      ? {
+          x: slotBox.x + compactSize / 2 - (logoBox.x + logoSize / 2),
+          y: COMPACT_TOP + slotBox.y + compactSize / 2 - (logoBox.y + logoSize / 2),
+        }
+      : { x: 0, y: 0 };
   // El logo sigue al foco (empieza junto con el teclado al subir y al bajar);
   // Safari avisa del área visible recién cuando el teclado terminó.
   const compact = !wide && web.compact;
-  // En pantallas bajas no cabe el logo encima del formulario: se desvanece.
-  const logoFades = compact && layoutHeight < 700;
+  const hideBigWords = hideWords || compact;
+  // ¿Cabe la fila encima del formulario con el teclado abierto? Se estima con
+  // el último teclado visto (o un 45 % del alto) y el alto medido del
+  // formulario; no depende de cada evento, así no cambia al pasar de campo.
+  const keyboardGuess = web.lastKeyboard || layoutHeight * 0.45;
+  const sheetGuess = formHeight + 112 + Math.max(insets.bottom, 20);
+  const rowFits = layoutHeight - keyboardGuess - sheetGuess >= compactSize + COMPACT_TOP * 2;
+  const showRow = compact && rowFits;
   const brand = wide ? (
     <View style={styles.brand}>
       <Image source={require("../../assets/logo-primary.png")} style={styles.logo} accessibilityLabel="HNL Xpress" />
@@ -117,34 +134,64 @@ export function LoginScreen() {
       <Image
         nativeID="hnl-brand-logo"
         source={require("../../assets/logo-primary.png")}
-        onLayout={(event) => setLogoTop(event.nativeEvent.layout.y)}
+        onLayout={(event) => setLogoBox({ x: event.nativeEvent.layout.x, y: event.nativeEvent.layout.y })}
         style={{
           width: logoSize,
           height: logoSize,
           borderRadius: logoSize / 2,
-          opacity: logoFades ? 0 : 1,
+          opacity: compact && !rowFits ? 0 : 1,
           transform: [
-            { translateY: compact ? compactShift : 0 },
-            { scale: compact ? compactScale : 1 },
+            { translateX: showRow ? shift.x : 0 },
+            { translateY: showRow ? shift.y : 0 },
+            { scale: showRow ? compactScale : compact ? 0.9 : 1 },
           ],
         }}
         accessibilityLabel="HNL Xpress"
       />
       <View
-        nativeID={hideWords ? "hnl-brand-copy-off" : "hnl-brand-copy"}
-        style={[styles.brandCopy, { opacity: hideWords ? 0 : 1, transform: [{ translateY: hideWords ? -8 : 0 }] }]}
+        nativeID={hideBigWords ? "hnl-brand-copy-off" : "hnl-brand-copy"}
+        style={[styles.brandCopy, { opacity: hideBigWords ? 0 : 1, transform: [{ translateY: hideBigWords ? -8 : 0 }] }]}
       >
-        <WaveWord hidden={hideWords} text="HNL" style={[styles.mark, { fontSize: band * 0.16, lineHeight: band * 0.17, marginTop: band * 0.03 }]} />
+        <WaveWord hidden={hideBigWords} text="HNL" style={[styles.mark, { fontSize: band * 0.16, lineHeight: band * 0.17, marginTop: band * 0.03 }]} />
         <WaveWord
-          hidden={hideWords}
+          hidden={hideBigWords}
           text="XPRESS"
           style={[styles.word, { fontSize: band * 0.075, lineHeight: band * 0.09, letterSpacing: band * 0.012, marginTop: 0 }]}
         />
         <WaveWord
-          hidden={hideWords}
+          hidden={hideBigWords}
           text="Acceso interno"
           style={[styles.tag, { marginTop: band * 0.02, fontSize: band * 0.045, color: hig.blue }]}
         />
+      </View>
+      <View
+        nativeID={showRow ? "hnl-brand-row" : "hnl-brand-row-off"}
+        pointerEvents="none"
+        style={[styles.compactRow, { top: COMPACT_TOP, opacity: showRow ? 1 : 0, transform: [{ translateX: showRow ? 0 : 12 }] }]}
+      >
+        <View
+          onLayout={(event) => setSlotBox({ x: event.nativeEvent.layout.x, y: event.nativeEvent.layout.y })}
+          style={{ width: compactSize, height: compactSize }}
+        />
+        <View style={styles.compactCopy}>
+          <WaveWord
+            hidden={!showRow}
+            text="HNL"
+            style={{ ...styles.mark, fontSize: compactSize * 0.46, lineHeight: compactSize * 0.5, textAlign: "left" }}
+          />
+          <WaveWord
+            hidden={!showRow}
+            text="XPRESS"
+            style={{
+              ...styles.word,
+              fontSize: compactSize * 0.17,
+              lineHeight: compactSize * 0.22,
+              letterSpacing: compactSize * 0.04,
+              marginTop: 0,
+              textAlign: "left",
+            }}
+          />
+        </View>
       </View>
     </View>
   );
@@ -172,7 +219,7 @@ export function LoginScreen() {
         <View style={[styles.mobile, { paddingTop: insets.top }]}>
           {brand}
           <Sheet visible scrim={false} title="Entrar" maxHeight="48%">
-            {form}
+            <View onLayout={(event) => setFormHeight(event.nativeEvent.layout.height)}>{form}</View>
           </Sheet>
         </View>
       )}
@@ -189,6 +236,9 @@ export function LoginScreen() {
     </View>
   );
 }
+
+// Distancia de la fila compacta al borde superior de la cabecera.
+const COMPACT_TOP = 12;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#FFE566" },
@@ -213,6 +263,16 @@ const styles = StyleSheet.create({
   brand: { alignItems: "flex-start", maxWidth: 420 },
   brandMobile: { width: "100%", alignItems: "center", justifyContent: "center" },
   brandCopy: { alignItems: "center" },
+  compactRow: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  compactCopy: { alignItems: "flex-start" },
   logo: {
     width: 132,
     height: 132,

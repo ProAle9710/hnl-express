@@ -30,9 +30,11 @@ type Snapshot = {
    * de ser compacto al detectar que el área visible volvió a crecer.
    */
   compact: boolean;
+  /** Alto del teclado la última vez que se cerró (0 si aún no se abrió). */
+  lastKeyboard: number;
 };
 
-const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0, focused: false, compact: false };
+const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0, focused: false, compact: false, lastKeyboard: 0 };
 const MOBILE_MAX = 719;
 const KEYBOARD_MIN = 120;
 
@@ -41,6 +43,7 @@ let started = false;
 let frame = 0;
 // El teclado llegó a abrirse durante este foco.
 let seenOpen = false;
+let sessionMax = 0;
 let restWidth = 0;
 const listeners = new Set<() => void>();
 
@@ -97,6 +100,13 @@ function update() {
   if (!focused) seenOpen = false;
   else if (open) seenOpen = true;
   const compact = focused && !(seenOpen && !open);
+  // Se actualiza solo al cerrar, para no cambiar decisiones a mitad de uso.
+  let lastKeyboard = snapshot.lastKeyboard;
+  if (open) sessionMax = Math.max(sessionMax, keyboard);
+  else if (sessionMax > 0) {
+    lastKeyboard = sessionMax;
+    sessionMax = 0;
+  }
 
   if (mobile()) {
     pinBody(offset, visible);
@@ -108,13 +118,14 @@ function update() {
   if (
     focused === snapshot.focused &&
     compact === snapshot.compact &&
+    lastKeyboard === snapshot.lastKeyboard &&
     keyboard === snapshot.keyboard &&
     Math.abs(rest - snapshot.rest) < 2 &&
     Math.abs(visible - snapshot.visible) < 2
   ) {
     return;
   }
-  snapshot = { keyboard, rest, visible, focused, compact };
+  snapshot = { keyboard, rest, visible, focused, compact, lastKeyboard };
   for (const listener of listeners) listener();
 }
 
