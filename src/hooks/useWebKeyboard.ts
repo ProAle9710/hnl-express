@@ -27,6 +27,7 @@ const KEYBOARD_MIN = 120;
 
 let snapshot: Snapshot = EMPTY;
 let started = false;
+let frame = 0;
 let restWidth = 0;
 const listeners = new Set<() => void>();
 
@@ -67,9 +68,18 @@ function update() {
     rest = visible;
     restWidth = width;
   }
-  const open = typing() && rest - visible > KEYBOARD_MIN;
-  if (!open) rest = visible;
-  const keyboard = open ? Math.round(rest - visible) : 0;
+  // El alto en reposo solo crece: así no se "olvida" al pasar de un campo a
+  // otro (hay un instante sin foco) y la cabecera no salta.
+  if (visible > rest) rest = visible;
+  // Abierto/cerrado según la geometría real, no según el foco: la cabecera
+  // cambia en el mismo cuadro que el área visible, sin parpadeo.
+  const shrink = rest - visible;
+  const open = shrink > KEYBOARD_MIN && (typing() || snapshot.keyboard > 0);
+  if (!open && shrink > KEYBOARD_MIN && !typing()) {
+    // Encogido sin teclado (p. ej. barra del navegador): es el nuevo reposo.
+    rest = visible;
+  }
+  const keyboard = open ? Math.round(shrink) : 0;
 
   if (mobile()) {
     pinBody(offset, visible);
@@ -78,19 +88,34 @@ function update() {
     pinBody(0, null);
   }
 
-  if (keyboard === snapshot.keyboard && rest === snapshot.rest && visible === snapshot.visible) return;
+  if (
+    keyboard === snapshot.keyboard &&
+    Math.abs(rest - snapshot.rest) < 2 &&
+    Math.abs(visible - snapshot.visible) < 2
+  ) {
+    return;
+  }
   snapshot = { keyboard, rest, visible };
   for (const listener of listeners) listener();
+}
+
+// Un solo cálculo por cuadro aunque Safari dispare muchos eventos seguidos.
+function schedule() {
+  if (frame) return;
+  frame = window.requestAnimationFrame(() => {
+    frame = 0;
+    update();
+  });
 }
 
 function start() {
   if (started || Platform.OS !== "web" || typeof window === "undefined") return;
   started = true;
   const viewport = window.visualViewport;
-  const later = () => window.setTimeout(update, 60);
-  viewport?.addEventListener("resize", update);
-  viewport?.addEventListener("scroll", update);
-  window.addEventListener("resize", update);
+  const later = () => window.setTimeout(schedule, 60);
+  viewport?.addEventListener("resize", schedule);
+  viewport?.addEventListener("scroll", schedule);
+  window.addEventListener("resize", schedule);
   window.addEventListener("orientationchange", later);
   document.addEventListener("focusin", later);
   document.addEventListener("focusout", later);

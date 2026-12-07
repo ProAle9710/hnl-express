@@ -100,8 +100,9 @@ export function LoginScreen() {
       <WaveWord text="Acceso interno" style={[styles.tag, { color: hig.blue }]} />
     </View>
   ) : (
-    <View style={[styles.brandMobile, { height: band }]}>
+    <View nativeID="hnl-brand-band" style={[styles.brandMobile, { height: band }]}>
       <Image
+        nativeID="hnl-brand-logo"
         source={require("../../assets/logo-primary.png")}
         style={{ width: logoSize, height: logoSize, borderRadius: logoSize / 2 }}
         accessibilityLabel="HNL Xpress"
