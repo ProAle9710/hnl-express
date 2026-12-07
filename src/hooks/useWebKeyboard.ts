@@ -24,15 +24,23 @@ type Snapshot = {
    * subir o bajar; Safari avisa del cambio de área visible recién al final.
    */
   focused: boolean;
+  /**
+   * Modo compacto (logo pequeño): campo enfocado y teclado sin cerrar.
+   * En iOS el teclado puede ocultarse sin quitar el foco; en ese caso deja
+   * de ser compacto al detectar que el área visible volvió a crecer.
+   */
+  compact: boolean;
 };
 
-const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0, focused: false };
+const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0, focused: false, compact: false };
 const MOBILE_MAX = 719;
 const KEYBOARD_MIN = 120;
 
 let snapshot: Snapshot = EMPTY;
 let started = false;
 let frame = 0;
+// El teclado llegó a abrirse durante este foco.
+let seenOpen = false;
 let restWidth = 0;
 const listeners = new Set<() => void>();
 
@@ -86,6 +94,9 @@ function update() {
   }
   const keyboard = open ? Math.round(shrink) : 0;
   const focused = typing();
+  if (!focused) seenOpen = false;
+  else if (open) seenOpen = true;
+  const compact = focused && !(seenOpen && !open);
 
   if (mobile()) {
     pinBody(offset, visible);
@@ -96,13 +107,14 @@ function update() {
 
   if (
     focused === snapshot.focused &&
+    compact === snapshot.compact &&
     keyboard === snapshot.keyboard &&
     Math.abs(rest - snapshot.rest) < 2 &&
     Math.abs(visible - snapshot.visible) < 2
   ) {
     return;
   }
-  snapshot = { keyboard, rest, visible, focused };
+  snapshot = { keyboard, rest, visible, focused, compact };
   for (const listener of listeners) listener();
 }
 
@@ -124,11 +136,21 @@ function start() {
   // de un campo a otro ya esté enfocado el nuevo y no cuente como cierre.
   const onFocusIn = () => update();
   const onFocusOut = () => window.setTimeout(update, 0);
+  // Tocar el campo que ya tenía foco vuelve a abrir el teclado en iOS:
+  // pasar a compacto de inmediato, sin esperar a Safari.
+  const onTap = (event: Event) => {
+    if (event.target === document.activeElement && typing()) {
+      seenOpen = false;
+      update();
+    }
+  };
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
   window.addEventListener("resize", schedule);
   window.addEventListener("orientationchange", later);
   document.addEventListener("focusin", onFocusIn);
+  document.addEventListener("touchend", onTap, { passive: true });
+  document.addEventListener("click", onTap);
   document.addEventListener("focusout", onFocusOut);
   document.addEventListener("focusin", later);
   document.addEventListener("focusout", later);

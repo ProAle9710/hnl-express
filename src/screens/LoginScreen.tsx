@@ -102,7 +102,7 @@ export function LoginScreen() {
   const compactShift = logoTop == null ? 0 : 12 + compactSize / 2 - (logoTop + logoSize / 2);
   // El logo sigue al foco (empieza junto con el teclado al subir y al bajar);
   // Safari avisa del área visible recién cuando el teclado terminó.
-  const compact = !wide && web.focused;
+  const compact = !wide && web.compact;
   // En pantallas bajas no cabe el logo encima del formulario: se desvanece.
   const logoFades = compact && layoutHeight < 700;
   const brand = wide ? (
