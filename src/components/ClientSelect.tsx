@@ -50,7 +50,7 @@ export function ClientSelect({ clientId, onChange }: Props) {
             </View>
           ) : (
             <View style={styles.value}>
-              <ClientLine name={current?.name ?? "Elegir"} vip={current?.vip} />
+              <ClientLine name={current?.name ?? ""} phone={current?.phone ?? (current ? "" : "Elegir")} vip={current?.vip} />
             </View>
           )}
         </WritingFrame>

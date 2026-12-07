@@ -9,15 +9,20 @@ function ensureCss() {
   style.id = "hnl-field";
   style.textContent = `
     @keyframes hnl-spin {
-      to { transform: rotate(360deg); }
+      to { transform: translate(-50%, -50%) rotate(360deg); }
     }
     [data-hnl="clip"] {
       overflow: hidden !important;
+      contain: paint;
     }
     [data-hnl="clip"]::before {
       content: "";
       position: absolute;
-      inset: -80%;
+      left: 50%;
+      top: 50%;
+      width: 160%;
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%);
       z-index: 0;
       pointer-events: none;
       opacity: 0;
@@ -31,6 +36,7 @@ function ensureCss() {
     [data-hnl="clip"]:focus-within::before,
     [data-hnl="clip"][data-on="1"]::before {
       opacity: 1;
+      will-change: transform;
       animation: hnl-spin 3s linear infinite;
     }
     [data-hnl="clip"][data-err="1"]::before {

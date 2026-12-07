@@ -10,6 +10,8 @@ import { Button } from "@/components/Button";
 import { ClientSelect } from "@/components/ClientSelect";
 import { Field } from "@/components/Field";
 import { Screen } from "@/components/Screen";
+import { Select } from "@/components/Select";
+import { currencyChoices, listCurrencies, type CurrencyRecord } from "@/data/currencies";
 import { createTransaction } from "@/data/records";
 import { parseAmount } from "@/money";
 import {
@@ -18,7 +20,6 @@ import {
   currencyError,
   idError,
   keepAccount,
-  keepCurrency,
   keepId,
   keepMoney,
 } from "@/data/validate";
@@ -45,6 +46,13 @@ export function ReviewScreen({ route, navigation }: Props) {
   const [status, setStatus] = useState("Leyendo comprobante…");
   const [busy, setBusy] = useState(false);
   const [issued, setIssued] = useState<{ id: string; shareKey: string } | null>(null);
+  const [currencies, setCurrencies] = useState<CurrencyRecord[]>([]);
+
+  useEffect(() => {
+    listCurrencies()
+      .then(setCurrencies)
+      .catch(() => setCurrencies([]));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -161,8 +169,8 @@ export function ReviewScreen({ route, navigation }: Props) {
           filter={keepAccount}
           error={draft.destinationAccount ? errors.destinationAccount : ""}
         />
-        <View style={styles.pair}>
-          <View style={styles.half}>
+        <View style={styles.money}>
+          <View style={styles.moneyField}>
             <Field
               label="Monto"
               value={draft.amount}
@@ -172,16 +180,13 @@ export function ReviewScreen({ route, navigation }: Props) {
               error={draft.amount ? errors.amount : ""}
             />
           </View>
-          <View style={styles.half}>
-            <Field
-              label="Moneda"
-              value={draft.currency}
-              autoCapitalize="characters"
-              onChangeText={(currency) => patch({ currency })}
-              filter={keepCurrency}
-              error={draft.currency ? errors.currency : ""}
-            />
-          </View>
+          <Select
+            inline
+            label="Moneda"
+            value={draft.currency}
+            options={currencyChoices(currencies, [draft.currency])}
+            onChange={(currency) => patch({ currency })}
+          />
         </View>
         <Field
           label="ID"
@@ -227,8 +232,8 @@ const styles = StyleSheet.create({
   scroll: {
     paddingBottom: 32,
   },
-  pair: { flexDirection: "row", gap: 8 },
-  half: { flex: 1 },
+  money: { flexDirection: "row", alignItems: "flex-start", paddingRight: 8 },
+  moneyField: { flex: 1, minWidth: 0 },
   note: {
     ...type.footnote,
     marginVertical: 8,

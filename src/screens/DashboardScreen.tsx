@@ -14,21 +14,57 @@ import { Loader } from "@/components/Loader";
 import { Screen } from "@/components/Screen";
 import { Sheet } from "@/components/Sheet";
 import { listClients, listTransactions, type ClientRecord, type TxRecord } from "@/data/records";
-import { formatUsd, localDayKey, monthKey, roundMoney, todayKey, weekKey } from "@/money";
+import { formatCop, formatUsd, localDayKey, monthKey, parseAmount, roundMoney, todayKey, weekKey } from "@/money";
 import { hig, listRow, type } from "@/theme";
 
 type Range = "day" | "week" | "month" | "all";
 
 const BLUR_KEY = "hnl.privacy.blur";
 
+function atHour(hour: number): string {
+  const date = new Date();
+  date.setHours(hour, 10, 0, 0);
+  return date.toISOString();
+}
+
+function samplePanel(): { clients: ClientRecord[]; rows: TxRecord[] } {
+  const createdAt = atHour(9);
+  const clients: ClientRecord[] = [
+    { id: "demo-1", name: "Ana Pérez", phone: "+5350000001", note: "", tag: "", vip: true, active: true, createdAt },
+    { id: "demo-2", name: "Luis Gómez", phone: "+5350000002", note: "", tag: "Deuda", vip: false, active: true, createdAt },
+  ];
+  const base = {
+    destinationAccount: "",
+    charged: null,
+    cost: null,
+    usdRate: null,
+    unitCost: null,
+    unitCostCurrency: "USD",
+    volumeBand: "",
+    tag: "",
+    operaciones: [],
+    shareKey: "",
+  };
+  const rows: TxRecord[] = [
+    { ...base, id: "d1", clientId: "demo-1", kind: "profit", createdAt: atHour(9), amount: "", currency: "USD", transactionId: "OP-1", profitUsd: 42, payMethod: "Zelle" },
+    { ...base, id: "d2", clientId: "demo-2", kind: "profit", createdAt: atHour(11), amount: "", currency: "USD", transactionId: "OP-2", profitUsd: 18, payMethod: "Efectivo" },
+    { ...base, id: "d3", clientId: "demo-1", kind: "profit", createdAt: atHour(15), amount: "", currency: "USD", transactionId: "OP-3", profitUsd: 27, payMethod: "Zelle" },
+    { ...base, id: "d4", clientId: "demo-2", kind: "receipt", createdAt: atHour(16), amount: "1,250.00", currency: "USD", transactionId: "RC-4", profitUsd: null, payMethod: "" },
+    { ...base, id: "d5", clientId: "demo-1", kind: "receipt", createdAt: atHour(17), amount: "890.50", currency: "CUP", transactionId: "RC-5", profitUsd: null, payMethod: "" },
+  ];
+  return { clients, rows };
+}
+
 export function DashboardScreen() {
-  const { clientId, staff } = useSession();
+  const { clientId, staff, demo } = useSession();
   const todayOnly = staff?.perms.panel === "today";
   const forceHide = staff?.perms.hideAmounts === true;
   const [allRows, setAllRows] = useState<TxRecord[]>([]);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [error, setError] = useState("");
+  const [sample, setSample] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [range, setRange] = useState<Range>("day");
   const effectiveRange: Range = todayOnly ? "day" : range;
   const [scope, setScope] = useState<"all" | "client">("all");
@@ -55,6 +91,15 @@ export function DashboardScreen() {
       setLoading(false);
       return;
     }
+    if (demo) {
+      const preview = samplePanel();
+      setAllRows(preview.rows);
+      setClients(preview.clients);
+      setSample(true);
+      setError("");
+      setLoading(false);
+      return;
+    }
     try {
       const [transactions, nextClients] = await Promise.all([
         listTransactions(),
@@ -62,20 +107,29 @@ export function DashboardScreen() {
       ]);
       setAllRows(transactions);
       setClients(nextClients);
+      setSample(false);
       setError("");
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "No se pudo leer el panel.");
+      const message = cause instanceof Error ? cause.message : "No se pudo leer el panel.";
+      if (message.toLowerCase().includes("cuota")) {
+        const preview = samplePanel();
+        setAllRows(preview.rows);
+        setClients(preview.clients);
+        setSample(true);
+        setError("");
+      } else {
+        setSample(false);
+        setError(message);
+      }
     } finally {
       setLoading(false);
     }
-  }, [staff?.perms.panel, staff?.perms.clients]);
+  }, [staff?.perms.panel, staff?.perms.clients, demo]);
 
   useFocusEffect(
     useCallback(() => {
       void AsyncStorage.getItem(BLUR_KEY).then((value) => setBlur(value === "1"));
       void load();
-      const timer = setInterval(() => void load(), 8000);
-      return () => clearInterval(timer);
     }, [load]),
   );
 
@@ -94,7 +148,7 @@ export function DashboardScreen() {
   const bars = useMemo(() => {
     const byMethod = new Map<string, number>();
     for (const row of rows) {
-      const method = row.payMethod || "Sin método";
+      const method = row.payMethod === "Zelle (Selly)" ? "Zelle" : row.payMethod || "Sin método";
       byMethod.set(method, roundMoney((byMethod.get(method) ?? 0) + (row.profitUsd ?? 0)));
     }
     return [...byMethod.entries()].map(([id, value]) => ({ id, label: id, value }));
@@ -136,6 +190,35 @@ export function DashboardScreen() {
     ].filter((row) => row.value > 0);
   }, [servedIds, byClient]);
   const total = roundMoney(rows.reduce((sum, row) => sum + (row.profitUsd ?? 0), 0));
+  const copEntered = useMemo(() => {
+    let sum = 0;
+    for (const row of rows) {
+      if (row.operaciones.length > 0) {
+        for (const op of row.operaciones) {
+          const code = (op.monedaMontoCliente || "COP").trim().toUpperCase();
+          if (code !== "COP" || op.montoCliente == null) continue;
+          sum += op.montoCliente;
+        }
+        continue;
+      }
+      const code = (row.currency || "COP").trim().toUpperCase();
+      if (code !== "COP") continue;
+      const amount = row.charged ?? parseAmount(row.amount);
+      if (amount != null) sum += amount;
+    }
+    return roundMoney(sum);
+  }, [rows]);
+  const receiptIncome = useMemo(() => {
+    const byCurrency = new Map<string, number>();
+    for (const row of rows) {
+      if (row.kind !== "receipt" || row.profitUsd != null) continue;
+      const amount = parseAmount(row.amount);
+      if (amount == null) continue;
+      const code = row.currency || "—";
+      byCurrency.set(code, roundMoney((byCurrency.get(code) ?? 0) + amount));
+    }
+    return [...byCurrency.entries()];
+  }, [rows]);
 
   const groups = useMemo(() => {
     const next = new Map<string, TxRecord[]>();
@@ -169,6 +252,15 @@ export function DashboardScreen() {
           ? "Mes"
           : "Todo";
 
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function toggleBlur() {
     const next = !blur;
     setBlur(next);
@@ -189,7 +281,7 @@ export function DashboardScreen() {
   return (
     <Screen
       title="Panel"
-      subtitle={scope === "client" && clientId ? `${rangeLabel} · cliente` : rangeLabel}
+      subtitle={sample ? "Datos de prueba" : scope === "client" && clientId ? `${rangeLabel} · cliente` : rangeLabel}
     >
       {loading ? (
         <Loader />
@@ -219,6 +311,14 @@ export function DashboardScreen() {
               <Ionicons name="person-outline" size={16} color={scope === "client" ? "#FFFFFF" : hig.label} />
               <Text style={[styles.pillText, scope === "client" ? styles.pillTextOn : null]}>Cliente</Text>
             </Pressable>
+            <Button
+              label="Actualizar"
+              size="compact"
+              tone="plain"
+              loading={refreshing}
+              icon={<Ionicons name="refresh-outline" size={16} color={hig.blue} />}
+              onPress={() => void refresh()}
+            />
           </View>
           <View style={styles.metrics}>
             <View style={styles.metric}>
@@ -233,6 +333,18 @@ export function DashboardScreen() {
               <Text style={styles.caption}>Ganancia</Text>
               <Text style={styles.value}>{money(formatUsd(total))}</Text>
             </View>
+          </View>
+          <View style={styles.income}>
+            <Text style={styles.caption}>COP entrado</Text>
+            <Text style={styles.headline}>{money(`${formatCop(copEntered)} COP`)}</Text>
+          </View>
+          <View style={styles.income}>
+            <Text style={styles.caption}>Ingresos sin cálculo de ganancia</Text>
+            <Text style={styles.headline}>
+              {receiptIncome.length === 0
+                ? "—"
+                : money(receiptIncome.map(([code, value]) => `${formatCop(value)} ${code}`).join(" · "))}
+            </Text>
           </View>
           <View style={styles.highlight}>
             <Text style={styles.caption}>Más ganancia este mes</Text>
@@ -328,6 +440,7 @@ const styles = StyleSheet.create({
     padding: 12,
     justifyContent: "center",
   },
+  income: { backgroundColor: hig.cell, borderRadius: 14, padding: 12, marginTop: 8, gap: 4 },
   highlight: { backgroundColor: hig.cell, borderRadius: 14, padding: 12, marginTop: 8, gap: 4 },
   links: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 8 },
   caption: type.footnote,

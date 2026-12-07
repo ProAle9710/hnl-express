@@ -22,8 +22,10 @@ function Badge({ vip }: { vip?: boolean }) {
 export function ClientLine({ name, phone, vip, selected }: Props) {
   const [box, setBox] = useState(0);
   const [need, setNeed] = useState(0);
-  const showPhone = Boolean(phone) && (box === 0 || need <= box);
-  const label = `${name}${showPhone ? ` - ${phone}` : ""}`;
+  const title = phone || name || "Cliente";
+  const extra = phone && name ? name : "";
+  const showExtra = Boolean(extra) && (box === 0 || need <= box);
+  const label = `${title}${showExtra ? ` · ${extra}` : ""}`;
   return (
     <View style={styles.row} onLayout={(event) => setBox(event.nativeEvent.layout.width)}>
       <View
@@ -33,8 +35,8 @@ export function ClientLine({ name, phone, vip, selected }: Props) {
       >
         <Badge vip />
         <Text style={styles.name}>
-          {name}
-          {phone ? ` - ${phone}` : ""}
+          {title}
+          {extra ? ` · ${extra}` : ""}
         </Text>
       </View>
       <Badge vip={vip} />

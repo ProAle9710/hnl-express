@@ -1,8 +1,11 @@
 export const PAY_METHODS = [
-  { id: "Zelle (Selly)", label: "Zelle (Selly)", currency: "USD" },
-  { id: "USD Efectivo", label: "USD Efectivo", currency: "USD" },
-  { id: "USD Tarjeta", label: "USD Tarjeta", currency: "USD" },
-  { id: "COP Transferencia", label: "COP Transferencia", currency: "COP" },
+  { id: "Tarjeta CUP", label: "Tarjeta CUP", flag: "CU" },
+  { id: "Tarjeta USD", label: "Tarjeta USD", flag: "CU" },
+  { id: "Efectivo (USD o CUP)", label: "Efectivo (USD o CUP)", flag: "CU" },
+  { id: "Zelle", label: "Zelle", flag: "US" },
+  { id: "Real", label: "Real", flag: "BR" },
+  { id: "Mixto", label: "Mixto", flag: "MIX" },
+  { id: "Recarga celular", label: "Recarga celular", flag: "CU" },
 ] as const;
 
 export const RATE_OPTIONS = [

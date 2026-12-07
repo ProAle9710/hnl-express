@@ -167,7 +167,7 @@ export function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#F7F9FC" },
+  root: { flex: 1, backgroundColor: "#FFE566" },
   desktop: {
     flex: 1,
     flexDirection: "row",

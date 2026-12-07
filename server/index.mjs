@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { getAuth, getFirestore, initAdmin } from "./admin.mjs";
@@ -16,8 +16,13 @@ initAdmin();
 await publishRules();
 await publishIndexes();
 const db = getFirestore();
-await seedRoles(db);
-await seedInitialAdmin();
+try {
+  await seedRoles(db);
+  await seedInitialAdmin();
+} catch (error) {
+  const message = error instanceof Error ? error.message : "semilla";
+  console.error(`Semilla omitida: ${message}`);
+}
 const webRoot = resolve(process.env.WEB_ROOT ?? fileURLToPath(new URL("../dist", import.meta.url)));
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -44,14 +49,52 @@ function cacheControl(file) {
   return "no-cache";
 }
 
+const blockedExt = new Set([".map", ".mjs", ".pem", ".key", ".env", ".p8", ".p12"]);
+
+function insideWebRoot(file) {
+  const root = webRoot.endsWith(sep) ? webRoot : webRoot + sep;
+  return file === webRoot || file.startsWith(root);
+}
+
+function securityHeaders() {
+  const domain = process.env.DEPLOY_DOMAIN?.trim();
+  const connect = [
+    "'self'",
+    "https://identitytoolkit.googleapis.com",
+    "https://securetoken.googleapis.com",
+    "https://www.googleapis.com",
+  ];
+  if (domain) connect.push(`https://${domain}`);
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https://flagcdn.com",
+      "font-src 'self' data: blob:",
+      `connect-src ${connect.join(" ")}`,
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+    ].join("; "),
+  };
+}
+
 function serveWeb(request, response, pathname) {
   const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  if (relative.split("/").some((part) => part === ".." || part === ".git" || part === ".env" || part.startsWith(".env"))) return false;
   let file = resolve(webRoot, relative);
-  if (!file.startsWith(webRoot) || !existsSync(file) || !statSync(file).isFile()) {
+  const ext = extname(file).toLowerCase();
+  if (!insideWebRoot(file) || blockedExt.has(ext) || !existsSync(file) || !statSync(file).isFile()) {
     file = join(webRoot, "index.html");
   }
-  if (!existsSync(file)) return false;
+  if (!existsSync(file) || !insideWebRoot(file)) return false;
   response.writeHead(200, {
+    ...securityHeaders(),
     "Content-Type": types[extname(file)] ?? "application/octet-stream",
     "Cache-Control": cacheControl(file),
   });
@@ -68,8 +111,8 @@ function allowOrigin(origin) {
     const { hostname, protocol } = new URL(origin);
     if (protocol !== "http:" && protocol !== "https:") return false;
     if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return true;
-    if (hostname.endsWith(".duckdns.org")) return true;
-    if (/^(10|192\.168|172\.(1[6-9]|2\d|3[0-1]))\./.test(hostname)) return true;
+    const domain = process.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+    if (domain && hostname === domain) return true;
   } catch {
     return false;
   }
@@ -77,7 +120,7 @@ function allowOrigin(origin) {
 }
 
 function send(response, status, body, origin) {
-  const headers = { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json", ...securityHeaders() };
   if (origin && allowOrigin(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
@@ -88,9 +131,28 @@ function send(response, status, body, origin) {
   response.end(body == null ? "" : JSON.stringify(body));
 }
 
+const hits = new Map();
+
+function limited(ip, bucket, max) {
+  const now = Date.now();
+  const key = `${bucket}:${ip}`;
+  const row = hits.get(key);
+  if (!row || row.reset < now) {
+    hits.set(key, { count: 1, reset: now + 60_000 });
+    return false;
+  }
+  row.count += 1;
+  return row.count > max;
+}
+
 async function readJson(request) {
   const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 8 * 1024 * 1024) throw new Error("Solicitud demasiado grande.");
+    chunks.push(chunk);
+  }
   if (chunks.length === 0) return {};
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -146,6 +208,7 @@ function operacionesField(value) {
     costoReal: numberField(row?.costoReal),
     payMethod: textField(row?.payMethod, 40),
     tasa: textField(row?.tasa, 16),
+    nombre: textField(row?.nombre, 40),
     monedaMontoCliente: textField(row?.monedaMontoCliente, 8).toUpperCase(),
     monedaValorCop: textField(row?.monedaValorCop, 8).toUpperCase(),
     monedaPagoCliente: textField(row?.monedaPagoCliente, 8).toUpperCase(),
@@ -157,6 +220,30 @@ const DEFAULT_CURRENCIES = [
   { code: "USD", name: "Dólar" },
   { code: "COP", name: "Peso colombiano" },
 ];
+
+const DEFAULT_PAY_METHODS = [
+  { name: "Tarjeta CUP", flag: "CU" },
+  { name: "Tarjeta USD", flag: "CU" },
+  { name: "Efectivo (USD o CUP)", flag: "CU" },
+  { name: "Zelle", flag: "US" },
+  { name: "Real", flag: "BR" },
+  { name: "Mixto", flag: "MIX" },
+  { name: "Recarga celular", flag: "CU" },
+];
+const LEGACY_PAY_METHODS = new Set(["Zelle", "USD Efectivo", "USD Tarjeta", "COP Transferencia"]);
+
+async function ensurePayMethods() {
+  const snap = await db.collection("payMethods").get();
+  const names = snap.docs.map((item) => String(item.data()?.name ?? ""));
+  const replace = snap.empty || names.every((name) => LEGACY_PAY_METHODS.has(name));
+  if (!replace) return;
+  const batch = db.batch();
+  for (const item of snap.docs) batch.delete(item.ref);
+  DEFAULT_PAY_METHODS.forEach((item, index) => {
+    batch.set(db.doc(`payMethods/${encodeURIComponent(item.name)}`), { name: item.name, flag: item.flag, order: index });
+  });
+  await batch.commit();
+}
 
 async function ensureCurrencies() {
   const snap = await db.collection("currencies").limit(1).get();
@@ -191,7 +278,12 @@ const server = createServer(async (request, response) => {
   }
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const cors = typeof origin === "string" ? origin : undefined;
+  const ip = request.socket.remoteAddress ?? "local";
   try {
+    if (url.pathname.startsWith("/api") && limited(ip, "api", 180)) {
+      send(response, 429, { error: "Demasiadas solicitudes." }, cors);
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/api/health") {
       send(response, 200, { ok: true }, cors);
       return;
@@ -286,6 +378,63 @@ const server = createServer(async (request, response) => {
       }
       if (currencyMatch && request.method === "DELETE") {
         await db.doc(`currencies/${currencyMatch[1]}`).delete();
+        send(response, 204, null, cors);
+        return;
+      }
+    }
+    if (url.pathname === "/api/pay-methods" || url.pathname.startsWith("/api/pay-methods/")) {
+      const canWrite = staff.perms.roles === "manage" || staff.perms.staff === "manage";
+      if (request.method === "GET" && url.pathname === "/api/pay-methods") {
+        await ensurePayMethods();
+        const snap = await db.collection("payMethods").get();
+        send(
+          response,
+          200,
+          snap.docs
+            .map((item) => {
+              const data = item.data() ?? {};
+              return {
+                id: item.id,
+                name: String(data.name ?? item.id),
+                flag: String(data.flag ?? ""),
+                order: Number(data.order ?? 1000),
+              };
+            })
+            .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+          cors,
+        );
+        return;
+      }
+      const payMatch = url.pathname.match(/^\/api\/pay-methods\/([^/]+)$/);
+      if (!canWrite) {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/pay-methods") {
+        const body = await readJson(request);
+        const name = textField(body.name, 40);
+        if (name.length < 2) {
+          send(response, 400, { error: "Nombre requerido." }, cors);
+          return;
+        }
+        const id = encodeURIComponent(name);
+        await db.doc(`payMethods/${id}`).set({ name });
+        send(response, 201, { id }, cors);
+        return;
+      }
+      if (payMatch && request.method === "PATCH") {
+        const body = await readJson(request);
+        const name = textField(body.name, 40);
+        if (name.length < 2) {
+          send(response, 400, { error: "Nombre requerido." }, cors);
+          return;
+        }
+        await db.doc(`payMethods/${payMatch[1]}`).update({ name });
+        send(response, 204, null, cors);
+        return;
+      }
+      if (payMatch && request.method === "DELETE") {
+        await db.doc(`payMethods/${payMatch[1]}`).delete();
         send(response, 204, null, cors);
         return;
       }
@@ -690,7 +839,14 @@ const server = createServer(async (request, response) => {
     send(response, 404, { error: "No encontrado." }, cors);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Error interno.";
-    send(response, 500, { error: message }, cors);
+    const quota = message.includes("RESOURCE_EXHAUSTED") || message.includes("Quota exceeded");
+    const safe = quota
+      ? "Firestore agotó la cuota. Espera a que se restablezca."
+      : message === "Solicitud demasiado grande." || message === "JSON inválido."
+        ? message
+        : "Error interno.";
+    if (safe === "Error interno." || quota) console.error("BFF", message);
+    send(response, safe === "Error interno." || quota ? 500 : 400, { error: safe }, cors);
   }
 });
 

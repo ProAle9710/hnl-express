@@ -109,8 +109,8 @@ export function ClientsScreen() {
     setFormOpen(true);
   }
 
-  const nameIssue = nameError(name);
-  const phoneIssue = phoneError(phone);
+  const nameIssue = nameError(name, false);
+  const phoneIssue = phoneError(phone, true);
   const noteIssue = noteError(note);
   const clientReady = !nameIssue && !phoneIssue && !noteIssue;
 
@@ -221,20 +221,21 @@ export function ClientsScreen() {
       )}
       <Sheet visible={formOpen} onDismiss={() => setFormOpen(false)} title={editing ? "Editar cliente" : "Nuevo cliente"}>
         <Field
+          label="Celular"
+          value={phone}
+          onChangeText={setPhone}
+          filter={keepPhone}
+          keyboardType="phone-pad"
+          error={phoneIssue}
+        />
+        <Field
           label="Nombre"
           value={name}
           onChangeText={setName}
           filter={keepName}
           autoCapitalize="words"
+          placeholder="Opcional"
           error={name ? nameIssue : ""}
-        />
-        <Field
-          label="Teléfono"
-          value={phone}
-          onChangeText={setPhone}
-          filter={keepPhone}
-          keyboardType="phone-pad"
-          error={phone ? phoneIssue : ""}
         />
         <Field label="Nota" value={note} onChangeText={setNote} filter={keepNote} error={note ? noteIssue : ""} />
         <Select label="Etiqueta" value={tag} options={tagOptions} onChange={setTag} />

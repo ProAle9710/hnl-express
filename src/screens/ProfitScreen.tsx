@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 
@@ -9,10 +9,12 @@ import { ClientSelect } from "@/components/ClientSelect";
 import { Field } from "@/components/Field";
 import { Screen } from "@/components/Screen";
 import { Select } from "@/components/Select";
-import { PAY_METHODS, RATE_OPTIONS, STATUS_TAGS } from "@/data/catalog";
+import { PAY_METHODS, RATE_OPTIONS } from "@/data/catalog";
+import { listPayMethods, payFlag, type PayMethodRecord } from "@/data/payMethods";
+import { currencyChoices, listCurrencies, type CurrencyRecord } from "@/data/currencies";
 import { createTransaction, listTransactions, updateTransaction, type Operacion, type TxRecord } from "@/data/records";
 import { formatUsd, maskAmount, parseAmount, roundGain } from "@/money";
-import { amountError, idError, keepId, keepMoney, keepRate, rateError } from "@/data/validate";
+import { amountError, keepMoney, keepName } from "@/data/validate";
 import type { TabParamList } from "@/navigation/types";
 import { hig, type } from "@/theme";
 
@@ -20,6 +22,7 @@ type Props = BottomTabScreenProps<TabParamList, "Ganancias">;
 
 type Line = {
   key: string;
+  nombre: string;
   montoCliente: string;
   valorCop: string;
   pagoCliente: string;
@@ -27,13 +30,16 @@ type Line = {
   payMethod: string;
   tasa: string;
   tasaCustom: string;
+  monedaMontoCliente: string;
+  monedaValorCop: string;
+  monedaPagoCliente: string;
+  monedaCostoReal: string;
 };
-
-const tagOptions = [{ id: "", label: "Sin etiqueta" }, ...STATUS_TAGS.map((tag) => ({ id: tag, label: tag }))];
 
 function blankLine(): Line {
   return {
     key: `${Date.now()}-${Math.random()}`,
+    nombre: "",
     montoCliente: "",
     valorCop: "",
     pagoCliente: "",
@@ -41,6 +47,10 @@ function blankLine(): Line {
     payMethod: PAY_METHODS[0].id,
     tasa: "",
     tasaCustom: "",
+    monedaMontoCliente: "COP",
+    monedaValorCop: "COP",
+    monedaPagoCliente: "USD",
+    monedaCostoReal: "COP",
   };
 }
 
@@ -65,13 +75,18 @@ function lineFromOp(op: Operacion): Line {
   const tasa = known ? raw : raw ? "custom" : "";
   return {
     key: `${Date.now()}-${Math.random()}`,
+    nombre: op.nombre,
     montoCliente: moneyField(op.montoCliente),
     valorCop: moneyField(op.valorCop),
     pagoCliente: moneyField(op.pagoCliente),
     costoReal: moneyField(op.costoReal),
-    payMethod: op.payMethod || PAY_METHODS[0].id,
+    payMethod: op.payMethod === "Zelle (Selly)" ? "Zelle" : op.payMethod || PAY_METHODS[0].id,
     tasa,
     tasaCustom: tasa === "custom" ? raw : "",
+    monedaMontoCliente: op.monedaMontoCliente || "COP",
+    monedaValorCop: op.monedaValorCop || "COP",
+    monedaPagoCliente: op.monedaPagoCliente || "USD",
+    monedaCostoReal: op.monedaCostoReal || "COP",
   };
 }
 
@@ -82,17 +97,9 @@ function prefillFromReceipt(amount: string, currency: string): Line {
     ...blankLine(),
     montoCliente: cop ? value : "",
     pagoCliente: cop ? "" : value,
+    monedaMontoCliente: "COP",
+    monedaValorCop: "COP",
   };
-}
-
-function suggestedRate(line: Line): string {
-  const montoCliente = parseAmount(line.montoCliente);
-  const valorCop = parseAmount(line.valorCop);
-  if (montoCliente == null || valorCop == null || valorCop === 0) return "";
-  const usd = montoCliente / valorCop;
-  if (usd >= 150 || montoCliente >= 1_000_000) return "6%";
-  if (usd >= 100) return "8%";
-  return "";
 }
 
 export function ProfitScreen({ route, navigation }: Props) {
@@ -109,6 +116,21 @@ export function ProfitScreen({ route, navigation }: Props) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [wantSave, setWantSave] = useState(false);
+  const [currencies, setCurrencies] = useState<CurrencyRecord[]>([]);
+  const [payMethods, setPayMethods] = useState<PayMethodRecord[]>(
+    PAY_METHODS.map((item) => ({ id: item.id, name: item.id, flag: item.flag })),
+  );
+
+  useEffect(() => {
+    listCurrencies()
+      .then(setCurrencies)
+      .catch(() => setCurrencies([]));
+    listPayMethods()
+      .then((rows) => {
+        if (rows.length > 0) setPayMethods(rows);
+      })
+      .catch(() => setPayMethods(PAY_METHODS.map((item) => ({ id: item.id, name: item.id, flag: item.flag }))));
+  }, []);
 
   useEffect(() => {
     setWantSave(false);
@@ -147,11 +169,18 @@ export function ProfitScreen({ route, navigation }: Props) {
     };
   }, [receiptId, prefill?.clientId, prefill?.charged, prefill?.transactionId, setClientId]);
 
+  const moneyOptions = useMemo(
+    () =>
+      currencyChoices(
+        currencies,
+        lines.flatMap((line) => [line.monedaMontoCliente, line.monedaValorCop, line.monedaPagoCliente, line.monedaCostoReal]),
+      ),
+    [currencies, lines],
+  );
   const gains = useMemo(() => lines.map(lineGain), [lines]);
   const complete = gains.every((item) => item != null);
   const profit = complete ? roundGain(gains.reduce((sum, item) => sum + (item ?? 0), 0)) : null;
-  const ratesOk = lines.every((line) => line.tasa !== "custom" || !rateError(line.tasaCustom));
-  const ready = clientId != null && profit != null && !idError(transactionId) && ratesOk;
+  const ready = clientId != null && profit != null;
   const showRegister = fromReceipt || wantSave;
   const shownProfit = profit == null ? "—" : hideAmounts ? "••••" : formatUsd(profit);
 
@@ -175,12 +204,17 @@ export function ProfitScreen({ route, navigation }: Props) {
   async function persist() {
     if (!canEdit || !ready || !clientId || profit == null) return;
     const operaciones: Operacion[] = lines.map((line) => ({
+      nombre: line.nombre.trim(),
       montoCliente: parseAmount(line.montoCliente),
       valorCop: parseAmount(line.valorCop),
       pagoCliente: parseAmount(line.pagoCliente),
       costoReal: parseAmount(line.costoReal),
       payMethod: line.payMethod,
       tasa: line.tasa === "custom" ? line.tasaCustom.trim() : line.tasa,
+      monedaMontoCliente: line.monedaMontoCliente,
+      monedaValorCop: line.monedaValorCop,
+      monedaPagoCliente: line.monedaPagoCliente,
+      monedaCostoReal: line.monedaCostoReal,
     }));
     const first = operaciones[0];
     const payload = {
@@ -192,7 +226,7 @@ export function ProfitScreen({ route, navigation }: Props) {
       profitUsd: profit,
       payMethod: first?.payMethod ?? "",
       unitCost: first?.costoReal ?? null,
-      unitCostCurrency: "COP",
+      unitCostCurrency: first?.monedaCostoReal || "COP",
       volumeBand: "",
       tag,
       operaciones,
@@ -213,7 +247,7 @@ export function ProfitScreen({ route, navigation }: Props) {
           kind: "profit",
           destinationAccount: "",
           amount: String(first?.montoCliente ?? ""),
-          currency: "COP",
+          currency: first?.monedaMontoCliente || "COP",
         });
       }
       setMessage("Operación guardada.");
@@ -258,23 +292,51 @@ export function ProfitScreen({ route, navigation }: Props) {
         {fromReceipt ? <ClientSelect clientId={clientId} onChange={setClientId} /> : null}
         {lines.map((line, index) => {
           const gain = gains[index];
-          const hint = suggestedRate(line);
+          const known = new Set(payMethods.map((item) => item.name));
+          const payOptions = [
+            ...(line.payMethod && !known.has(line.payMethod) ? [{ id: line.payMethod, label: line.payMethod }] : []),
+            ...payMethods.map((item) => ({
+              id: item.name,
+              label: item.flag === "MIX" ? `🔀 ${item.name}` : item.name,
+              flag: payFlag(item.flag),
+            })),
+          ];
           return (
             <View key={line.key} style={styles.block}>
               <View style={styles.lineHead}>
-                <Text style={styles.caption}>{lines.length > 1 ? `Operación ${index + 1}` : "Operación"}</Text>
-                <Text style={styles.tape}>{gain == null ? "—" : hideAmounts ? "••••" : formatUsd(gain)}</Text>
+                <View style={styles.moneyField}>
+                  <Field
+                    label="Nombre"
+                    value={line.nombre}
+                    placeholder={`Operación ${index + 1}`}
+                    onChangeText={(nombre) => patch(line.key, { nombre })}
+                    filter={keepName}
+                  />
+                </View>
+                {line.nombre.trim() ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Quitar nombre"
+                    onPress={() => patch(line.key, { nombre: "" })}
+                    style={styles.clearName}
+                  >
+                    <Ionicons name="close-circle" size={22} color={hig.secondary} />
+                  </Pressable>
+                ) : null}
+                {gain == null ? null : (
+                  <Text style={styles.tape}>{hideAmounts ? "••••" : formatUsd(gain)}</Text>
+                )}
               </View>
               <Select
                 label="Pago"
                 value={line.payMethod}
-                options={PAY_METHODS}
+                options={payOptions}
                 onChange={(id) => patch(line.key, { payMethod: id })}
               />
-              <View style={styles.pair}>
-                <View style={styles.half}>
+              <View style={styles.money}>
+                <View style={styles.moneyField}>
                   <Field
-                    label="Monto cliente COP"
+                    label="Monto cliente"
                     value={line.montoCliente}
                     keyboardType="decimal-pad"
                     placeholder="1,000.00"
@@ -283,9 +345,18 @@ export function ProfitScreen({ route, navigation }: Props) {
                     error={line.montoCliente ? amountError(line.montoCliente) : ""}
                   />
                 </View>
-                <View style={styles.half}>
+                <Select
+                  inline
+                  label="Moneda"
+                  value={line.monedaMontoCliente}
+                  options={moneyOptions}
+                  onChange={(monedaMontoCliente) => patch(line.key, { monedaMontoCliente })}
+                />
+              </View>
+              <View style={styles.money}>
+                <View style={styles.moneyField}>
                   <Field
-                    label="Valor COP"
+                    label="Valor"
                     value={line.valorCop}
                     keyboardType="decimal-pad"
                     placeholder="3,170.00"
@@ -294,9 +365,16 @@ export function ProfitScreen({ route, navigation }: Props) {
                     error={line.valorCop ? amountError(line.valorCop, "Valor inválido.") : ""}
                   />
                 </View>
+                <Select
+                  inline
+                  label="Moneda"
+                  value={line.monedaValorCop}
+                  options={moneyOptions}
+                  onChange={(monedaValorCop) => patch(line.key, { monedaValorCop })}
+                />
               </View>
-              <View style={styles.pair}>
-                <View style={styles.half}>
+              <View style={styles.money}>
+                <View style={styles.moneyField}>
                   <Field
                     label="Pago al cliente"
                     value={line.pagoCliente}
@@ -306,7 +384,16 @@ export function ProfitScreen({ route, navigation }: Props) {
                     error={line.pagoCliente ? amountError(line.pagoCliente, "Pago inválido.") : ""}
                   />
                 </View>
-                <View style={styles.half}>
+                <Select
+                  inline
+                  label="Moneda"
+                  value={line.monedaPagoCliente}
+                  options={moneyOptions}
+                  onChange={(monedaPagoCliente) => patch(line.key, { monedaPagoCliente })}
+                />
+              </View>
+              <View style={styles.money}>
+                <View style={styles.moneyField}>
                   <Field
                     label="Costo real"
                     value={line.costoReal}
@@ -316,23 +403,14 @@ export function ProfitScreen({ route, navigation }: Props) {
                     error={line.costoReal ? amountError(line.costoReal, "Costo inválido.") : ""}
                   />
                 </View>
-              </View>
-              <Select
-                label="Tasa"
-                value={line.tasa}
-                options={RATE_OPTIONS}
-                onChange={(tasa) => patch(line.key, { tasa })}
-              />
-              {hint ? <Text style={styles.caption}>Sugerida {hint}. No cambia la fórmula.</Text> : null}
-              {line.tasa === "custom" ? (
-                <Field
-                  label="Tasa personalizada"
-                  value={line.tasaCustom}
-                  onChangeText={(tasaCustom) => patch(line.key, { tasaCustom })}
-                  filter={keepRate}
-                  error={line.tasaCustom ? rateError(line.tasaCustom) : ""}
+                <Select
+                  inline
+                  label="Moneda"
+                  value={line.monedaCostoReal}
+                  options={moneyOptions}
+                  onChange={(monedaCostoReal) => patch(line.key, { monedaCostoReal })}
                 />
-              ) : null}
+              </View>
               {canEdit && lines.length > 1 ? (
                 <Button
                   label="Quitar operación"
@@ -372,21 +450,6 @@ export function ProfitScreen({ route, navigation }: Props) {
         {showRegister ? (
           <View style={styles.register}>
             {fromReceipt ? null : <ClientSelect clientId={clientId} onChange={setClientId} />}
-            <Select label="Etiqueta" value={tag} options={tagOptions} onChange={setTag} />
-            {linked ? (
-              <View style={styles.idLock}>
-                <Text style={styles.caption}>ID</Text>
-                <Text style={styles.lockId}>{linked.transactionId || "—"}</Text>
-              </View>
-            ) : (
-              <Field
-                label="ID"
-                value={transactionId}
-                onChangeText={setTransactionId}
-                filter={keepId}
-                error={transactionId ? idError(transactionId) : ""}
-              />
-            )}
             {message ? <Text style={styles.note}>{message}</Text> : null}
             <Button
               label={linked ? (linked.profitUsd == null ? "Guardar ganancia" : "Actualizar ganancia") : "Registrar simulación"}
@@ -431,17 +494,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 14,
+    paddingRight: 8,
     paddingTop: 12,
   },
-  tape: { ...type.headline, color: hig.blue },
-  pair: { flexDirection: "row", gap: 8 },
-  half: { flex: 1 },
-  caption: { ...type.footnote, paddingHorizontal: 4 },
+  tape: { ...type.headline, color: hig.blue, marginLeft: 4 },
+  clearName: {
+    width: hig.hit,
+    height: hig.hit,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  money: { flexDirection: "row", alignItems: "flex-start", paddingRight: 8 },
+  moneyField: { flex: 1, minWidth: 0 },
   actions: { flexDirection: "row", gap: 16, marginTop: 16, marginBottom: 16 },
   action: { flex: 1 },
   register: { marginTop: 0, gap: 8 },
   note: { ...type.footnote, marginBottom: 8 },
-  idLock: { backgroundColor: hig.cell, borderRadius: 14, padding: 12, marginTop: 8, marginBottom: 8 },
-  lockId: type.title2,
 });

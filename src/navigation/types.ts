@@ -17,6 +17,8 @@ export type AdminStackParamList = {
   Menu: undefined;
   Usuarios: undefined;
   Roles: undefined;
+  Monedas: undefined;
+  Pagos: undefined;
 };
 
 export type TabParamList = {

@@ -10,9 +10,9 @@ import { Field } from "@/components/Field";
 import { Loader } from "@/components/Loader";
 import { Screen } from "@/components/Screen";
 import { ClientLine } from "@/components/ClientLine";
-import { listClients, listTransactions, refreshShareKey, type ClientRecord, type TxRecord } from "@/data/records";
+import { listClients, listTransactions, refreshShareKey, type ClientRecord, type Operacion, type TxRecord } from "@/data/records";
 import { keepDate, keepMoney, keepSearch } from "@/data/validate";
-import { formatMoney, formatUsd, localDayKey, parseAmount, roundMoney } from "@/money";
+import { formatCop, formatMoney, formatUsd, localDayKey, parseAmount, roundMoney } from "@/money";
 import { useSession } from "@/auth/session";
 import type { ClientsStackParamList, TabParamList } from "@/navigation/types";
 import { copyReceiptLink, shareReceipt } from "@/receipt/exportReceipt";
@@ -20,6 +20,35 @@ import { hig, type } from "@/theme";
 
 type Props = NativeStackScreenProps<ClientsStackParamList, "Detalle">;
 type KindFilter = "all" | "receipt" | "profit";
+
+function opTitle(op: Operacion, index: number): string {
+  return op.nombre.trim() || `Operación ${index + 1}`;
+}
+
+function moneyBit(value: number | null, code: string): string {
+  if (value == null) return "—";
+  return `${formatCop(value)} ${code}`.trim();
+}
+
+function OperationLines({ rows }: { rows: Operacion[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <View style={styles.ops}>
+      {rows.map((op, index) => (
+        <View key={`${opTitle(op, index)}-${index}`}>
+          <Text style={styles.opName}>{opTitle(op, index)}</Text>
+          <Text style={styles.caption}>
+            Monto {moneyBit(op.montoCliente, op.monedaMontoCliente)} · Valor {moneyBit(op.valorCop, op.monedaValorCop)}
+          </Text>
+          <Text style={styles.caption}>
+            Pago {moneyBit(op.pagoCliente, op.monedaPagoCliente)} · Costo {moneyBit(op.costoReal, op.monedaCostoReal)}
+            {op.payMethod ? ` · ${op.payMethod === "Zelle (Selly)" ? "Zelle" : op.payMethod}` : ""}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export function ClientDetailScreen({ navigation, route }: Props) {
   const { setClientId } = useSession();
@@ -90,7 +119,8 @@ export function ClientDetailScreen({ navigation, route }: Props) {
         row.destinationAccount.toLowerCase().includes(term) ||
         row.amount.toLowerCase().includes(term) ||
         row.currency.toLowerCase().includes(term) ||
-        row.tag.toLowerCase().includes(term)
+        row.tag.toLowerCase().includes(term) ||
+        row.operaciones.some((op, index) => opTitle(op, index).toLowerCase().includes(term))
       );
     });
   }, [rows, query, from, to, minAmount, maxAmount, kind]);
@@ -205,6 +235,7 @@ export function ClientDetailScreen({ navigation, route }: Props) {
                   <View style={styles.txBody}>
                     <Text style={styles.headline}>Ganancia {item.profitUsd == null ? "" : formatUsd(item.profitUsd)}</Text>
                     <Text style={styles.caption}>{when}</Text>
+                    <OperationLines rows={item.operaciones} />
                   </View>
                 </View>
               );
@@ -221,6 +252,7 @@ export function ClientDetailScreen({ navigation, route }: Props) {
                   {item.profitUsd == null ? null : (
                     <Text style={styles.caption}>Ganancia {formatUsd(item.profitUsd)}</Text>
                   )}
+                  <OperationLines rows={item.operaciones} />
                 </View>
                 <Button
                   label={item.profitUsd == null ? "Ganancia" : "Editar"}
@@ -293,6 +325,8 @@ const styles = StyleSheet.create({
   pillText: { ...type.footnote, color: hig.label },
   pillTextOn: { color: hig.cell, fontWeight: "600" },
   caption: type.footnote,
+  ops: { marginTop: 6, gap: 6 },
+  opName: type.headline,
   headline: type.headline,
   value: { ...type.title2, marginTop: 2 },
   error: { ...type.footnote, color: hig.red },

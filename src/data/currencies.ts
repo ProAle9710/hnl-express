@@ -1,4 +1,5 @@
 import { api } from "@/data/api";
+import { isoCurrencies } from "@/data/isoCurrencies";
 
 export type CurrencyRecord = {
   id: string;
@@ -28,11 +29,30 @@ export async function removeCurrency(id: string): Promise<void> {
   await api(`/api/currencies/${id}`, { method: "DELETE" });
 }
 
+export function currencyFlag(code: string): string {
+  return isoCurrencies.find((row) => row.code === code.trim().toUpperCase())?.flag ?? "";
+}
+
+export function flagImage(flag: string): string {
+  const chars = [...flag];
+  if (chars.length < 2) return "";
+  const code = chars
+    .slice(0, 2)
+    .map((char) => String.fromCharCode((char.codePointAt(0) ?? 0) - 127397))
+    .join("")
+    .toLowerCase();
+  if (!/^[a-z]{2}$/.test(code)) return "";
+  return `https://flagcdn.com/w40/${code}.png`;
+}
+
 export function currencyChoices(rows: CurrencyRecord[], used: string[]) {
   const known = new Set(rows.map((row) => row.code));
   const historical = [...new Set(used.map((code) => code.trim().toUpperCase()).filter((code) => code && !known.has(code)))];
   return [
-    ...rows.map((row) => ({ id: row.code, label: row.name ? `${row.code} · ${row.name}` : row.code })),
-    ...historical.map((code) => ({ id: code, label: `${code} · histórica` })),
+    ...rows.map((row) => {
+      const name = row.name ? `${row.code} · ${row.name}` : row.code;
+      return { id: row.code, label: row.code, detail: name, flag: flagImage(currencyFlag(row.code)) };
+    }),
+    ...historical.map((code) => ({ id: code, label: code, detail: `${code} · histórica` })),
   ];
 }

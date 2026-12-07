@@ -17,6 +17,7 @@ type SessionValue = {
   user: User | null;
   staff: StaffProfile | null;
   error: string;
+  demo: boolean;
   clientId: string | null;
   setClientId: (id: string | null) => void;
 };
@@ -35,6 +36,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [error, setError] = useState("");
+  const [demo, setDemo] = useState(false);
   const [clientId, setClientId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +44,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUser(next);
       if (!next) {
         setStaff(null);
+        setDemo(false);
         setError("");
         setReady(true);
         return;
@@ -59,19 +62,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             active: true,
             perms: data.role === "admin" ? FULL_PERMS : parsePerms("perms" in data ? data.perms : undefined),
           });
+          setDemo(false);
           setError("");
         })
         .catch((cause: unknown) => {
+          const message = cause instanceof Error ? cause.message : "No se pudo verificar el acceso.";
+          if (message.toLowerCase().includes("cuota")) {
+            setStaff({
+              email: next.email ?? "demo",
+              role: "admin",
+              active: true,
+              perms: FULL_PERMS,
+            });
+            setDemo(true);
+            setError("");
+            return;
+          }
+          setDemo(false);
           setStaff(null);
-          setError(cause instanceof Error ? cause.message : "No se pudo verificar el acceso.");
+          setError(message);
         })
         .finally(() => setReady(true));
     });
   }, []);
 
   const value = useMemo(
-    () => ({ ready, user, staff, error, clientId, setClientId }),
-    [ready, user, staff, error, clientId],
+    () => ({ ready, user, staff, error, demo, clientId, setClientId }),
+    [ready, user, staff, error, demo, clientId],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

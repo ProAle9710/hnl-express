@@ -43,3 +43,9 @@ serviceAccount*.json
 /ios
 /android
 assets/image-test/
+
+# local server logs
+bff.log
+bff.err.log
+bff.out.log
+start-bff.cmd

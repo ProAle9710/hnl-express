@@ -13,6 +13,8 @@ import type {
 import { CaptureScreen } from "@/screens/CaptureScreen";
 import { ClientDetailScreen } from "@/screens/ClientDetailScreen";
 import { ClientsScreen } from "@/screens/ClientsScreen";
+import { AdminCurrenciesScreen } from "@/screens/AdminCurrenciesScreen";
+import { AdminPayMethodsScreen } from "@/screens/AdminPayMethodsScreen";
 import { AdminRolesScreen } from "@/screens/AdminRolesScreen";
 import { AdminScreen } from "@/screens/AdminScreen";
 import { AdminUsersScreen } from "@/screens/AdminUsersScreen";
@@ -63,6 +65,12 @@ function AdminStack() {
       <AdminNav.Screen name="Menu" component={AdminScreen} />
       {staff?.perms.staff !== "off" ? <AdminNav.Screen name="Usuarios" component={AdminUsersScreen} /> : null}
       {staff?.perms.roles !== "off" ? <AdminNav.Screen name="Roles" component={AdminRolesScreen} /> : null}
+      {staff?.perms.roles !== "off" || staff?.perms.staff !== "off" ? (
+        <AdminNav.Screen name="Monedas" component={AdminCurrenciesScreen} />
+      ) : null}
+      {staff?.perms.roles !== "off" || staff?.perms.staff !== "off" ? (
+        <AdminNav.Screen name="Pagos" component={AdminPayMethodsScreen} />
+      ) : null}
     </AdminNav.Navigator>
   );
 }

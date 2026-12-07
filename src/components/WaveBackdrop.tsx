@@ -16,11 +16,11 @@ function hillRound(width: number, height: number, base: number, amplitude: numbe
 
 const layers = [
   { color: "#FFCE00", opacity: 0.7, desktop: 0.34, mobile: 0.08, amplitude: 70, mobileAmplitude: 16, phase: 0.05, delay: -4200, reverse: false, duration: 36000 },
-  { color: "#E21625", opacity: 0.88, desktop: 0.46, mobile: 0.18, amplitude: 86, mobileAmplitude: 22, phase: 0.41, delay: -11000, reverse: true, duration: 30000 },
-  { color: "#C99700", opacity: 0.95, desktop: 0.56, mobile: 0.28, amplitude: 64, mobileAmplitude: 14, phase: 0.73, delay: -7000, reverse: false, duration: 26000 },
-  { color: "#9E1018", opacity: 0.96, desktop: 0.66, mobile: 0.36, amplitude: 78, mobileAmplitude: 20, phase: 0.22, delay: -16000, reverse: true, duration: 22000 },
-  { color: "#005BA4", opacity: 0.9, desktop: 0.78, mobile: 0.46, amplitude: 90, mobileAmplitude: 18, phase: 0.88, delay: -3000, reverse: false, duration: 18000 },
-  { color: "#003F78", opacity: 0.96, desktop: 0.88, mobile: 0.54, amplitude: 72, mobileAmplitude: 24, phase: 0.57, delay: -13000, reverse: true, duration: 15000 },
+  { color: "#C99700", opacity: 0.95, desktop: 0.46, mobile: 0.18, amplitude: 64, mobileAmplitude: 14, phase: 0.73, delay: -7000, reverse: false, duration: 26000 },
+  { color: "#005BA4", opacity: 0.9, desktop: 0.56, mobile: 0.28, amplitude: 90, mobileAmplitude: 18, phase: 0.88, delay: -3000, reverse: false, duration: 18000 },
+  { color: "#003F78", opacity: 0.96, desktop: 0.66, mobile: 0.36, amplitude: 72, mobileAmplitude: 24, phase: 0.57, delay: -13000, reverse: true, duration: 15000 },
+  { color: "#E21625", opacity: 0.88, desktop: 0.78, mobile: 0.46, amplitude: 86, mobileAmplitude: 22, phase: 0.41, delay: -11000, reverse: true, duration: 30000 },
+  { color: "#9E1018", opacity: 0.96, desktop: 0.88, mobile: 0.54, amplitude: 78, mobileAmplitude: 20, phase: 0.22, delay: -16000, reverse: true, duration: 22000 },
 ];
 
 export function WaveBackdrop() {
@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
     ...(Platform.OS === "web"
       ? { position: "fixed" as const, top: 0, left: 0, right: 0, bottom: 0 }
       : null),
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFE566",
     overflow: "hidden",
     zIndex: 0,
     pointerEvents: "none",

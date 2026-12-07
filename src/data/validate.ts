@@ -29,7 +29,7 @@ export function keepAccount(raw: string): string {
 }
 
 export function keepCurrency(raw: string): string {
-  return raw.replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 3);
+  return raw.replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 8);
 }
 
 export function keepRate(raw: string): string {
@@ -55,13 +55,14 @@ export function passwordError(raw: string): string {
   return "";
 }
 
-export function nameError(raw: string): string {
+export function nameError(raw: string, required = true): string {
+  if (!raw.trim()) return required ? "Nombre demasiado corto." : "";
   if (raw.trim().length < 2) return "Nombre demasiado corto.";
   return "";
 }
 
-export function phoneError(raw: string): string {
-  if (!raw) return "";
+export function phoneError(raw: string, required = false): string {
+  if (!raw) return required ? "Indica el celular." : "";
   if (!/^[+\-0-9]+$/.test(raw)) return "Solo +, − y números.";
   const digits = raw.replace(/[+\-]/g, "");
   if (digits.length < 7) return "Mínimo 7 dígitos.";
@@ -83,7 +84,7 @@ export function amountError(raw: string, label = "Monto inválido."): string {
 }
 
 export function currencyError(raw: string): string {
-  if (!/^[A-Z]{3}$/.test(raw.trim())) return "Código de 3 letras.";
+  if (!/^[A-Z]{3,8}$/.test(raw.trim())) return "Código de 3 a 8 letras.";
   return "";
 }
 
