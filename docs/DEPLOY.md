@@ -68,3 +68,16 @@ SSH de prueba:
 ```powershell
 ssh -o BatchMode=yes -o ConnectTimeout=15 root@65.109.68.73 "echo ok"
 ```
+
+---
+
+## C) Cloudflare Pages (www.hnlxpress.com)
+
+Cada push a `main` se publica solo (proyecto `hnl-express`).
+
+- Build command: `npm run build:pages` (no `npx expo export` a secas: Pages no publica
+  carpetas `node_modules` y los íconos quedarían rotos; el script las mueve a `assets/vendor`).
+- Build output: `dist`
+- `/api/*` lo atiende `functions/api/[[path]].js`, que reenvía al BFF de duckdns.
+  Para otro servidor, crea la variable `API_ORIGIN` en Settings → Variables and secrets.
+- El BFF (`node server/index.mjs`) debe estar corriendo; si no, `/api/health` da error 521.

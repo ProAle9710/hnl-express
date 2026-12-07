@@ -1,74 +1,123 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
+
+// Teclado en la versión web móvil (Safari iOS y Chrome Android).
+//
+// Safari iOS no soporta `interactive-widget` ni `navigator.virtualKeyboard`:
+// al abrir el teclado encoge el *visual viewport* y lo desplaza (offsetTop)
+// para mostrar el campo. Antes la app medía eso a medias y el formulario
+// quedaba debajo del teclado, la cabecera se encogía y no volvía a su tamaño.
+//
+// Ahora el <body> (fijo) se pega siempre al área visible: misma altura y
+// posición que el visual viewport. Todo lo que hay dentro, incluidos los
+// sheets, queda encima del teclado sin cálculos extra en cada pantalla.
+
+type Snapshot = {
+  /** Alto que tapa el teclado (0 si está cerrado). */
+  keyboard: number;
+  /** Alto visible sin teclado; estable mientras el teclado está abierto. */
+  rest: number;
+  /** Alto visible ahora mismo. */
+  visible: number;
+};
+
+const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0 };
+const MOBILE_MAX = 719;
+const KEYBOARD_MIN = 120;
+
+let snapshot: Snapshot = EMPTY;
+let started = false;
+let restWidth = 0;
+const listeners = new Set<() => void>();
 
 function typing(): boolean {
   const active = document.activeElement;
-  return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+  return (
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement && !["button", "checkbox", "radio", "submit", "file"].includes(active.type))
+  );
 }
 
-function resetScroll() {
-  window.scrollTo(0, 0);
-  document.documentElement.scrollTop = 0;
-  document.body.scrollTop = 0;
+function mobile(): boolean {
+  return window.innerWidth <= MOBILE_MAX;
 }
 
-export function useWebKeyboard() {
-  const [height, setHeight] = useState(0);
+function pinBody(top: number, height: number | null) {
+  const body = document.body.style;
+  if (height == null) {
+    body.top = "";
+    body.bottom = "";
+    body.height = "";
+    return;
+  }
+  body.top = `${Math.round(top)}px`;
+  body.bottom = "auto";
+  body.height = `${Math.round(height)}px`;
+}
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const nav = navigator as Navigator & {
-      virtualKeyboard?: {
-        overlaysContent: boolean;
-        boundingRect: DOMRect;
-        addEventListener: (type: string, listener: () => void) => void;
-        removeEventListener: (type: string, listener: () => void) => void;
-      };
-    };
-    const virtual = nav.virtualKeyboard;
-    if (virtual) virtual.overlaysContent = true;
-    let rest = window.visualViewport?.height ?? window.innerHeight;
+function update() {
+  const viewport = window.visualViewport;
+  const visible = viewport?.height ?? window.innerHeight;
+  const offset = viewport?.offsetTop ?? 0;
+  const width = window.innerWidth;
 
-    const measure = () => {
-      const viewport = window.visualViewport;
-      const fromVirtual = virtual?.boundingRect.height ?? 0;
-      if (!typing() && fromVirtual < 40) return 0;
-      if (fromVirtual > 40) return Math.round(fromVirtual);
-      if (!viewport) return 0;
-      const shrink = rest - viewport.height - viewport.offsetTop;
-      return shrink > 80 ? Math.round(shrink) : 0;
-    };
+  let rest = snapshot.rest;
+  if (width !== restWidth || !rest) {
+    // Cambió la orientación o es la primera medida.
+    rest = visible;
+    restWidth = width;
+  }
+  const open = typing() && rest - visible > KEYBOARD_MIN;
+  if (!open) rest = visible;
+  const keyboard = open ? Math.round(rest - visible) : 0;
 
-    const update = () => {
-      const next = measure();
-      if (next === 0) {
-        rest = window.visualViewport?.height ?? window.innerHeight;
-        resetScroll();
-      }
-      setHeight(next);
-    };
+  if (mobile()) {
+    pinBody(offset, visible);
+    if (!open && offset !== 0) window.scrollTo(0, 0);
+  } else {
+    pinBody(0, null);
+  }
 
-    const onBlur = () => {
-      window.setTimeout(update, 50);
-    };
+  if (keyboard === snapshot.keyboard && rest === snapshot.rest && visible === snapshot.visible) return;
+  snapshot = { keyboard, rest, visible };
+  for (const listener of listeners) listener();
+}
 
-    update();
-    const viewport = window.visualViewport;
-    viewport?.addEventListener("resize", update);
-    viewport?.addEventListener("scroll", update);
-    virtual?.addEventListener("geometrychange", update);
-    window.addEventListener("resize", update);
-    document.addEventListener("focusin", update);
-    document.addEventListener("focusout", onBlur);
-    return () => {
-      viewport?.removeEventListener("resize", update);
-      viewport?.removeEventListener("scroll", update);
-      virtual?.removeEventListener("geometrychange", update);
-      window.removeEventListener("resize", update);
-      document.removeEventListener("focusin", update);
-      document.removeEventListener("focusout", onBlur);
-    };
-  }, []);
+function start() {
+  if (started || Platform.OS !== "web" || typeof window === "undefined") return;
+  started = true;
+  const viewport = window.visualViewport;
+  const later = () => window.setTimeout(update, 60);
+  viewport?.addEventListener("resize", update);
+  viewport?.addEventListener("scroll", update);
+  window.addEventListener("resize", update);
+  window.addEventListener("orientationchange", later);
+  document.addEventListener("focusin", later);
+  document.addEventListener("focusout", later);
+  update();
+}
 
-  return height;
+function subscribe(listener: () => void) {
+  start();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function current() {
+  return snapshot;
+}
+
+function server() {
+  return EMPTY;
+}
+
+export function useWebViewport(): Snapshot {
+  return useSyncExternalStore(subscribe, current, server);
+}
+
+/** Alto del teclado en web (0 en nativo o si está cerrado). */
+export function useWebKeyboard(): number {
+  return useWebViewport().keyboard;
 }

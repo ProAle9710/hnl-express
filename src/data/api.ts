@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 
 import { auth } from "@/firebase/client";
 
-function baseUrl(): string {
+export function apiBase(): string {
   if (Platform.OS === "web" && typeof window !== "undefined") {
     const origin = window.location.origin.replace(/\/$/, "");
     const metro = /:(8081|8082|19006)$/.test(origin);
@@ -19,7 +19,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await user.getIdToken();
   let response: Response;
   try {
-    response = await fetch(`${baseUrl()}${path}`, {
+    response = await fetch(`${apiBase()}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,

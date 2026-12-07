@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState, useRef } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
@@ -10,7 +10,7 @@ import { Field } from "@/components/Field";
 import { ReleaseNotes } from "@/components/ReleaseNotes";
 import { Sheet } from "@/components/Sheet";
 import { WaveBackdrop, WaveWord } from "@/components/WaveBackdrop";
-import { useWebKeyboard } from "@/hooks/useWebKeyboard";
+import { useWebViewport } from "@/hooks/useWebKeyboard";
 import { auth } from "@/firebase/client";
 import { emailError, keepEmail, passwordError } from "@/data/validate";
 import { hig, type } from "@/theme";
@@ -24,13 +24,12 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
   const passwordRef = useRef<TextInput>(null);
-  const restHeight = useRef(height);
   const wide = width >= 720;
-  const webKeyboard = useWebKeyboard();
-  const keyboardOpen = !wide && webKeyboard > 80;
+  const web = useWebViewport();
+  const keyboardOpen = !wide && web.keyboard > 0;
   const hideWords = keyboardOpen || notes;
-  if (!keyboardOpen) restHeight.current = height;
-  const layoutHeight = restHeight.current;
+  // Alto estable (sin teclado): evita que la cabecera se encoja y no vuelva.
+  const layoutHeight = web.rest > 0 ? web.rest : height;
 
   async function submit() {
     setBusy(true);
@@ -90,7 +89,8 @@ export function LoginScreen() {
     </>
   );
 
-  const band = layoutHeight * 0.52 - insets.top;
+  // Con el teclado abierto la cabecera se reduce para dejar el formulario visible.
+  const band = keyboardOpen ? Math.max(web.visible * 0.3, 96) : layoutHeight * 0.52 - insets.top;
   const logoSize = Math.min(band * 0.46, width * 0.42);
   const brand = wide ? (
     <View style={styles.brand}>

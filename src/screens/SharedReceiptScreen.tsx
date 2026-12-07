@@ -6,6 +6,8 @@ import { CertSeal } from "@/receipt/CertSeal";
 import { formatMoney } from "@/money";
 import { hig, type } from "@/theme";
 
+import { apiBase } from "@/data/api";
+
 export type PublicReceipt = {
   destinationAccount: string;
   amount: string;
@@ -84,10 +86,16 @@ export function SharedReceiptScreen({ shareKey }: Props) {
   useEffect(() => protectCss(), []);
 
   useEffect(() => {
-    const base = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ?? "";
-    fetch(`${base}/api/share/${shareKey}`)
+    let base: string;
+    try {
+      base = apiBase();
+    } catch {
+      setError("No se pudo abrir el comprobante.");
+      return;
+    }
+    fetch(`${base}/api/share/${encodeURIComponent(shareKey)}`)
       .then(async (response) => {
-        const body: unknown = await response.json();
+        const body: unknown = await response.json().catch(() => null);
         if (!response.ok) {
           const message =
             body && typeof body === "object" && "error" in body && typeof body.error === "string"

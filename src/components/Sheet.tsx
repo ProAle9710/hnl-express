@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlyphStrip } from "@/components/GlyphStrip";
 import { WritingFrame } from "@/components/WritingFrame";
-import { useWebKeyboard } from "@/hooks/useWebKeyboard";
+import { useWebViewport } from "@/hooks/useWebKeyboard";
 import { hig, type } from "@/theme";
 
 type Props = {
@@ -40,9 +40,13 @@ export function Sheet({
   const wide = width >= 720;
   const dockEnd = wide && side === "end";
   const nativeKeyboard = useKeyboardState((state) => state.height);
-  const webKeyboard = useWebKeyboard();
-  const keyboard = wide ? 0 : Math.max(nativeKeyboard, webKeyboard);
-  const cap = Math.round((height * Number(maxHeight.replace("%", ""))) / 100);
+  const web = useWebViewport();
+  // En web el <body> ya se ajusta al área visible (ver useWebKeyboard),
+  // así que solo el teclado nativo necesita espacio extra abajo.
+  const keyboard = wide ? 0 : nativeKeyboard;
+  const webTyping = !wide && web.keyboard > 0;
+  const base = web.rest > 0 && !wide ? web.rest : height;
+  const cap = Math.round((base * Number(maxHeight.replace("%", ""))) / 100);
   const [searching, setSearching] = useState(false);
 
   return (
@@ -59,7 +63,7 @@ export function Sheet({
           dockEnd ? styles.sheetEnd : null,
           {
             paddingBottom: Math.max(insets.bottom, 20) + keyboard,
-            maxHeight: keyboard > 0 && !dockEnd ? height : cap,
+            maxHeight: dockEnd ? cap : keyboard > 0 ? height : webTyping ? Math.max(web.visible - 16, 200) : cap,
             height: dockEnd ? cap : undefined,
           },
         ]}

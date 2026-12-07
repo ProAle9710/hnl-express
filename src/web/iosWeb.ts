@@ -81,7 +81,7 @@ export function configureIosWebDocument(): void {
   if (meta) {
     meta.setAttribute(
       "content",
-      "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content",
+      "width=device-width, initial-scale=1, viewport-fit=cover",
     );
   }
   const style = document.createElement("style");

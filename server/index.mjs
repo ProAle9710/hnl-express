@@ -133,6 +133,41 @@ function send(response, status, body, origin) {
 
 const hits = new Map();
 
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, row] of hits) if (row.reset < now) hits.delete(key);
+}, 60_000).unref();
+
+function clientIp(request) {
+  const remote = request.socket.remoteAddress ?? "local";
+  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const forwarded = request.headers["x-forwarded-for"];
+  if (loopback && typeof forwarded === "string" && forwarded.trim()) {
+    return forwarded.split(",")[0].trim();
+  }
+  return remote;
+}
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function pathId(raw) {
+  let value;
+  try {
+    value = decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, "Identificador inválido.");
+  }
+  if (!value || value.includes("/") || value === "." || value === "..") {
+    throw new HttpError(400, "Identificador inválido.");
+  }
+  return value;
+}
+
 function limited(ip, bucket, max) {
   const now = Date.now();
   const key = `${bucket}:${ip}`;
@@ -150,13 +185,18 @@ async function readJson(request) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 8 * 1024 * 1024) throw new Error("Solicitud demasiado grande.");
+    if (size > 8 * 1024 * 1024) throw new HttpError(413, "Solicitud demasiado grande.");
     chunks.push(chunk);
   }
   if (chunks.length === 0) return {};
-  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "JSON inválido.");
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("JSON inválido.");
+    throw new HttpError(400, "JSON inválido.");
   }
   return parsed;
 }
@@ -259,7 +299,12 @@ async function staffOf(request) {
   const header = request.headers.authorization ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return null;
-  const decoded = await getAuth().verifyIdToken(token);
+  let decoded;
+  try {
+    decoded = await getAuth().verifyIdToken(token);
+  } catch {
+    return null;
+  }
   const snap = await db.doc(`staff/${decoded.uid}`).get();
   if (!snap.exists) return null;
   const data = snap.data();
@@ -278,7 +323,7 @@ const server = createServer(async (request, response) => {
   }
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const cors = typeof origin === "string" ? origin : undefined;
-  const ip = request.socket.remoteAddress ?? "local";
+  const ip = clientIp(request);
   try {
     if (url.pathname.startsWith("/api") && limited(ip, "api", 180)) {
       send(response, 429, { error: "Demasiadas solicitudes." }, cors);
@@ -372,12 +417,12 @@ const server = createServer(async (request, response) => {
           send(response, 400, { error: "Nombre requerido." }, cors);
           return;
         }
-        await db.doc(`currencies/${currencyMatch[1]}`).update({ name });
+        await db.doc(`currencies/${pathId(currencyMatch[1])}`).update({ name });
         send(response, 204, null, cors);
         return;
       }
       if (currencyMatch && request.method === "DELETE") {
-        await db.doc(`currencies/${currencyMatch[1]}`).delete();
+        await db.doc(`currencies/${pathId(currencyMatch[1])}`).delete();
         send(response, 204, null, cors);
         return;
       }
@@ -429,12 +474,12 @@ const server = createServer(async (request, response) => {
           send(response, 400, { error: "Nombre requerido." }, cors);
           return;
         }
-        await db.doc(`payMethods/${payMatch[1]}`).update({ name });
+        await db.doc(`payMethods/${pathId(payMatch[1])}`).update({ name });
         send(response, 204, null, cors);
         return;
       }
       if (payMatch && request.method === "DELETE") {
-        await db.doc(`payMethods/${payMatch[1]}`).delete();
+        await db.doc(`payMethods/${pathId(payMatch[1])}`).delete();
         send(response, 204, null, cors);
         return;
       }
@@ -491,13 +536,14 @@ const server = createServer(async (request, response) => {
       return;
     }
     const roleMatch = url.pathname.match(/^\/api\/roles\/([^/]+)$/);
+    const roleId = roleMatch ? pathId(roleMatch[1]) : "";
     if (roleMatch && request.method === "PATCH") {
       if (staff.perms.roles !== "manage") {
         send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
       const body = await readJson(request);
-      const ref = db.doc(`roles/${roleMatch[1]}`);
+      const ref = db.doc(`roles/${roleId}`);
       const snap = await ref.get();
       if (!snap.exists) {
         send(response, 404, { error: "Rol no encontrado." }, cors);
@@ -506,7 +552,7 @@ const server = createServer(async (request, response) => {
       const current = snap.data() ?? {};
       const name = textField(body.name, 80) || String(current.name ?? "");
       const perms = parsePerms(body.perms ?? current.perms);
-      if (roleMatch[1] === "admin") {
+      if (roleId === "admin") {
         send(response, 400, { error: "El rol administrador no se edita." }, cors);
         return;
       }
@@ -524,16 +570,16 @@ const server = createServer(async (request, response) => {
         send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      if (roleMatch[1] === "admin" || roleMatch[1] === "operator") {
+      if (roleId === "admin" || roleId === "operator") {
         send(response, 400, { error: "Ese rol no se desactiva." }, cors);
         return;
       }
-      const used = await db.collection("staff").where("role", "==", roleMatch[1]).limit(1).get();
+      const used = await db.collection("staff").where("role", "==", roleId).limit(1).get();
       if (!used.empty) {
         send(response, 400, { error: "Hay usuarios con este rol." }, cors);
         return;
       }
-      await db.doc(`roles/${roleMatch[1]}`).update({
+      await db.doc(`roles/${roleId}`).update({
         active: false,
         updatedAt: new Date().toISOString(),
         updatedBy: staff.uid,
@@ -603,7 +649,7 @@ const server = createServer(async (request, response) => {
         return;
       }
       const body = await readJson(request);
-      const target = staffMatch[1];
+      const target = pathId(staffMatch[1]);
       const nextRole = typeof body.role === "string" ? textField(body.role, 40) : undefined;
       if (nextRole && !(await permsForRole(db, nextRole))) {
         send(response, 400, { error: "Rol inválido." }, cors);
@@ -684,7 +730,7 @@ const server = createServer(async (request, response) => {
           send(response, 403, { error: "Sin permiso." }, cors);
           return;
         }
-        await db.doc(`clients/${clientMatch[1]}`).update({
+        await db.doc(`clients/${pathId(clientMatch[1])}`).update({
           active: body.active,
           updatedAt: new Date().toISOString(),
           updatedBy: staff.uid,
@@ -701,7 +747,7 @@ const server = createServer(async (request, response) => {
         send(response, 400, { error: "Celular requerido." }, cors);
         return;
       }
-      await db.doc(`clients/${clientMatch[1]}`).update(fields);
+      await db.doc(`clients/${pathId(clientMatch[1])}`).update(fields);
       send(response, 204, null, cors);
       return;
     }
@@ -710,7 +756,7 @@ const server = createServer(async (request, response) => {
         send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      await db.doc(`clients/${clientMatch[1]}`).update({
+      await db.doc(`clients/${pathId(clientMatch[1])}`).update({
         active: false,
         updatedAt: new Date().toISOString(),
         updatedBy: staff.uid,
@@ -719,6 +765,10 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/receipts/extract") {
+      if (staff.perms.receipts !== "create") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
       const body = await readJson(request);
       const draft = await extractReceiptImage(body.imageBase64, body.mimeType);
       send(response, 200, draft, cors);
@@ -781,7 +831,11 @@ const server = createServer(async (request, response) => {
     }
     const shareRefresh = url.pathname.match(/^\/api\/transactions\/([^/]+)\/share$/);
     if (shareRefresh && request.method === "POST") {
-      const ref = db.doc(`transactions/${shareRefresh[1]}`);
+      if (staff.perms.receipts !== "create") {
+        send(response, 403, { error: "Sin permiso." }, cors);
+        return;
+      }
+      const ref = db.doc(`transactions/${pathId(shareRefresh[1])}`);
       const snap = await ref.get();
       if (!snap.exists) {
         send(response, 404, { error: "Comprobante no encontrado." }, cors);
@@ -809,11 +863,19 @@ const server = createServer(async (request, response) => {
         send(response, 400, { error: "Transacción inválida." }, cors);
         return;
       }
-      if (staff.perms.profit !== "edit" && staff.perms.receipts !== "create") {
+      const ref = db.doc(`transactions/${pathId(txMatch[1])}`);
+      const snap = await ref.get();
+      if (!snap.exists || snap.data()?.active === false) {
+        send(response, 404, { error: "Transacción no encontrada." }, cors);
+        return;
+      }
+      const canKind = (kind) =>
+        kind === "receipt" ? staff.perms.receipts === "create" : staff.perms.profit === "edit";
+      if (!canKind(body.kind) || !canKind(snap.data()?.kind)) {
         send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      await db.doc(`transactions/${txMatch[1]}`).update({
+      await ref.update({
         clientId,
         kind: body.kind,
         ...txFields(body),
@@ -828,7 +890,7 @@ const server = createServer(async (request, response) => {
         send(response, 403, { error: "Sin permiso." }, cors);
         return;
       }
-      await db.doc(`transactions/${txMatch[1]}`).update({
+      await db.doc(`transactions/${pathId(txMatch[1])}`).update({
         active: false,
         updatedAt: new Date().toISOString(),
         updatedBy: staff.uid,
@@ -838,6 +900,14 @@ const server = createServer(async (request, response) => {
     }
     send(response, 404, { error: "No encontrado." }, cors);
   } catch (error) {
+    if (error instanceof HttpError) {
+      send(response, error.status, { error: error.message }, cors);
+      return;
+    }
+    if (error && typeof error === "object" && "code" in error && (error.code === 5 || error.code === "not-found")) {
+      send(response, 404, { error: "No encontrado." }, cors);
+      return;
+    }
     const message = error instanceof Error ? error.message : "Error interno.";
     const quota = message.includes("RESOURCE_EXHAUSTED") || message.includes("Quota exceeded");
     const safe = quota

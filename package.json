@@ -38,6 +38,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "export:web": "expo export --platform web",
+    "build:pages": "node scripts/build-pages.mjs",
     "typecheck": "tsc --noEmit",
     "staff": "node scripts/grant-staff.mjs",
     "bff": "node server/index.mjs",
