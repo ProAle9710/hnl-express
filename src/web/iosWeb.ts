@@ -103,15 +103,12 @@ export function configureIosWebDocument(): void {
     #hnl-brand-copy {
       transition: opacity 180ms ease, transform 180ms ease;
     }
-    #hnl-brand-band {
-      transition: height 220ms ease;
-    }
-    #hnl-brand-logo,
-    #hnl-brand-logo > * {
-      transition: width 220ms ease, height 220ms ease, border-radius 220ms ease;
+    #hnl-brand-logo {
+      transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
+      will-change: transform;
     }
     @media (prefers-reduced-motion: reduce) {
-      #hnl-brand-copy, #hnl-brand-band, #hnl-brand-logo, #hnl-brand-logo > * {
+      #hnl-brand-copy, #hnl-brand-logo {
         transition: none;
       }
     }

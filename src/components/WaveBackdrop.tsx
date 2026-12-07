@@ -208,7 +208,12 @@ export function WaveWord({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (canvas) canvas.style.opacity = hidden ? "0" : "1";
+    if (!canvas) return;
+    // Al ocultar, desaparece al instante: el texto se dibuja en un canvas
+    // fijo encima de la página y, si se desvanecía, se veía un "fantasma"
+    // sobre el formulario mientras subía con el teclado. Al mostrar, sí fade.
+    canvas.style.transition = hidden ? "none" : "opacity 180ms ease";
+    canvas.style.opacity = hidden ? "0" : "1";
   }, [hidden]);
 
   return (

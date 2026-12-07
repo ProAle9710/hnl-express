@@ -24,6 +24,7 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
   const passwordRef = useRef<TextInput>(null);
+  const [logoTop, setLogoTop] = useState<number | null>(null);
   const wide = width >= 720;
   const web = useWebViewport();
   const keyboardOpen = !wide && web.keyboard > 0;
@@ -89,9 +90,18 @@ export function LoginScreen() {
     </>
   );
 
-  // Con el teclado abierto la cabecera se reduce para dejar el formulario visible.
-  const band = keyboardOpen ? Math.max(web.visible * 0.3, 96) : layoutHeight * 0.52 - insets.top;
+  // La cabecera no cambia de tamaño con el teclado (cambiar el tamaño real
+  // deformaba el logo en Safari). Con el teclado abierto solo se mueve y se
+  // escala el logo con transform. El destino depende del alto en reposo, no
+  // del teclado, así que al pasar de Correo a Contraseña (iOS muestra otra
+  // barra sobre el teclado) el logo no se vuelve a animar.
+  const band = layoutHeight * 0.52 - insets.top;
   const logoSize = Math.min(band * 0.46, width * 0.42);
+  const compactSize = Math.min(logoSize, Math.max(64, layoutHeight * 0.1));
+  const compactScale = compactSize / logoSize;
+  const compactShift = logoTop == null ? 0 : 12 + compactSize / 2 - (logoTop + logoSize / 2);
+  // En pantallas bajas no cabe el logo encima del formulario: se desvanece.
+  const logoFades = keyboardOpen && layoutHeight < 700;
   const brand = wide ? (
     <View style={styles.brand}>
       <Image source={require("../../assets/logo-primary.png")} style={styles.logo} accessibilityLabel="HNL Xpress" />
@@ -104,11 +114,21 @@ export function LoginScreen() {
       <Image
         nativeID="hnl-brand-logo"
         source={require("../../assets/logo-primary.png")}
-        style={{ width: logoSize, height: logoSize, borderRadius: logoSize / 2 }}
+        onLayout={(event) => setLogoTop(event.nativeEvent.layout.y)}
+        style={{
+          width: logoSize,
+          height: logoSize,
+          borderRadius: logoSize / 2,
+          opacity: logoFades ? 0 : 1,
+          transform: [
+            { translateY: keyboardOpen ? compactShift : 0 },
+            { scale: keyboardOpen ? compactScale : 1 },
+          ],
+        }}
         accessibilityLabel="HNL Xpress"
       />
       <View
-        nativeID="hnl-brand-copy"
+        nativeID={hideWords ? "hnl-brand-copy-off" : "hnl-brand-copy"}
         style={[styles.brandCopy, { opacity: hideWords ? 0 : 1, transform: [{ translateY: hideWords ? -8 : 0 }] }]}
       >
         <WaveWord hidden={hideWords} text="HNL" style={[styles.mark, { fontSize: band * 0.16, lineHeight: band * 0.17, marginTop: band * 0.03 }]} />
