@@ -109,6 +109,20 @@ export function configureIosWebDocument(): void {
       transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
       will-change: transform;
     }
+    /* Autocompletado: dispara animationstart para que Field copie el valor.
+       El texto lo dibuja GlyphStrip, así que se oculta el del navegador y su
+       fondo de color. */
+    @keyframes hnl-autofill { from { opacity: 1; } to { opacity: 1; } }
+    input:-webkit-autofill {
+      animation-name: hnl-autofill;
+      animation-duration: 1ms;
+      -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+      box-shadow: 0 0 0 1000px #ffffff inset;
+      caret-color: #1B2744;
+    }
+    input:-webkit-autofill[data-hnl-synced="1"] {
+      -webkit-text-fill-color: transparent;
+    }
     @keyframes hnl-fade-in {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: none; }

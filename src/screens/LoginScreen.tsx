@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { Image, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { signInWithEmailAndPassword } from "firebase/auth";
@@ -24,6 +24,10 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
   const passwordRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
+  // El navegador autocompletó los campos (puede ocultar el valor hasta que
+  // el usuario toque la página).
+  const [autofill, setAutofill] = useState(false);
   const [logoBox, setLogoBox] = useState<{ x: number; y: number } | null>(null);
   const [slotBox, setSlotBox] = useState<{ x: number; y: number } | null>(null);
   const [formHeight, setFormHeight] = useState(0);
@@ -37,11 +41,24 @@ export function LoginScreen() {
   // Alto estable (sin teclado): evita que la cabecera se encoja y no vuelva.
   const layoutHeight = web.rest > 0 ? web.rest : height;
 
+  // Valor real del campo en web (autocompletado aún no copiado al estado).
+  function domValue(ref: { current: TextInput | null }, fallback: string): string {
+    if (fallback || Platform.OS !== "web") return fallback;
+    const node = ref.current as unknown;
+    return node instanceof HTMLInputElement ? node.value : fallback;
+  }
+
   async function submit() {
+    const mail = keepEmail(domValue(emailRef, email)).trim();
+    const pass = domValue(passwordRef, password);
+    if (emailError(mail) || passwordError(pass)) {
+      setError("Revisa el correo y la contraseña.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(auth, mail, pass);
     } catch {
       setError("Correo o contraseña incorrectos.");
     } finally {
@@ -51,7 +68,7 @@ export function LoginScreen() {
 
   const mailIssue = emailError(email);
   const passIssue = passwordError(password);
-  const ready = !mailIssue && !passIssue;
+  const ready = (!mailIssue && !passIssue) || (autofill && !email && !password);
 
   const form = (
     <>
@@ -60,6 +77,9 @@ export function LoginScreen() {
         value={email}
         onChangeText={setEmail}
         filter={keepEmail}
+        inputRef={emailRef}
+        autoComplete="username"
+        onAutofill={() => setAutofill(true)}
         keyboardType="email-address"
         autoCapitalize="none"
         returnKeyType="next"
@@ -73,6 +93,8 @@ export function LoginScreen() {
         onChangeText={setPassword}
         secureTextEntry
         inputRef={passwordRef}
+        autoComplete="current-password"
+        onAutofill={() => setAutofill(true)}
         returnKeyType="go"
         error={password ? passIssue : ""}
         onSubmitEditing={() => {
