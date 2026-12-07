@@ -100,8 +100,11 @@ export function LoginScreen() {
   const compactSize = Math.min(logoSize, Math.max(64, layoutHeight * 0.1));
   const compactScale = compactSize / logoSize;
   const compactShift = logoTop == null ? 0 : 12 + compactSize / 2 - (logoTop + logoSize / 2);
+  // El logo sigue al foco (empieza junto con el teclado al subir y al bajar);
+  // Safari avisa del área visible recién cuando el teclado terminó.
+  const compact = !wide && web.focused;
   // En pantallas bajas no cabe el logo encima del formulario: se desvanece.
-  const logoFades = keyboardOpen && layoutHeight < 700;
+  const logoFades = compact && layoutHeight < 700;
   const brand = wide ? (
     <View style={styles.brand}>
       <Image source={require("../../assets/logo-primary.png")} style={styles.logo} accessibilityLabel="HNL Xpress" />
@@ -121,8 +124,8 @@ export function LoginScreen() {
           borderRadius: logoSize / 2,
           opacity: logoFades ? 0 : 1,
           transform: [
-            { translateY: keyboardOpen ? compactShift : 0 },
-            { scale: keyboardOpen ? compactScale : 1 },
+            { translateY: compact ? compactShift : 0 },
+            { scale: compact ? compactScale : 1 },
           ],
         }}
         accessibilityLabel="HNL Xpress"

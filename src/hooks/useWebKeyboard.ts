@@ -19,9 +19,14 @@ type Snapshot = {
   rest: number;
   /** Alto visible ahora mismo. */
   visible: number;
+  /**
+   * Hay un campo de texto enfocado. Cambia en cuanto el teclado empieza a
+   * subir o bajar; Safari avisa del cambio de área visible recién al final.
+   */
+  focused: boolean;
 };
 
-const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0 };
+const EMPTY: Snapshot = { keyboard: 0, rest: 0, visible: 0, focused: false };
 const MOBILE_MAX = 719;
 const KEYBOARD_MIN = 120;
 
@@ -80,6 +85,7 @@ function update() {
     rest = visible;
   }
   const keyboard = open ? Math.round(shrink) : 0;
+  const focused = typing();
 
   if (mobile()) {
     pinBody(offset, visible);
@@ -89,13 +95,14 @@ function update() {
   }
 
   if (
+    focused === snapshot.focused &&
     keyboard === snapshot.keyboard &&
     Math.abs(rest - snapshot.rest) < 2 &&
     Math.abs(visible - snapshot.visible) < 2
   ) {
     return;
   }
-  snapshot = { keyboard, rest, visible };
+  snapshot = { keyboard, rest, visible, focused };
   for (const listener of listeners) listener();
 }
 
@@ -113,10 +120,16 @@ function start() {
   started = true;
   const viewport = window.visualViewport;
   const later = () => window.setTimeout(schedule, 60);
+  // focusin: de inmediato. focusout: en la siguiente tarea, para que al pasar
+  // de un campo a otro ya esté enfocado el nuevo y no cuente como cierre.
+  const onFocusIn = () => update();
+  const onFocusOut = () => window.setTimeout(update, 0);
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
   window.addEventListener("resize", schedule);
   window.addEventListener("orientationchange", later);
+  document.addEventListener("focusin", onFocusIn);
+  document.addEventListener("focusout", onFocusOut);
   document.addEventListener("focusin", later);
   document.addEventListener("focusout", later);
   update();
